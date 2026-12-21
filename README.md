@@ -90,7 +90,7 @@ The two codes should match. The installer is plain text, so you can also open it
 - **Max says your antivirus blocked SpotX?** Some antivirus programs flag SpotX because it changes Spotify's files. Use Standard instead, which doesn't need it. Please don't turn your antivirus off for this. If you already use Max, it keeps working and everything else still updates. SpotX is left alone until you pick Max or **Check and update now** again.
 - **It says "This window is running as ADMIN"?** Close it and double-click the file the normal way. Spicetify doesn't work well as admin.
 
-Still stuck? [Open an issue](https://github.com/LostMorality/SpicyEasy/issues) with a screenshot of the window.
+Still stuck? Message **nolifepops** on Discord with a screenshot of the window.
 
 ## Building it yourself
 
