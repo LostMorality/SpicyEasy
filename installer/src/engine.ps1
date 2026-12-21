@@ -40,8 +40,11 @@ $SpotxSources = @(
   @{ Url = 'https://raw.githubusercontent.com/SpotX-Official/SpotX/main/run.ps1'; Mirror = $false },
   @{ Url = 'https://spotx-official.github.io/SpotX/run.ps1'; Mirror = $true }
 )
+$SpotxMain = 'https://raw.githubusercontent.com/SpotX-Official/SpotX/main'
 $Quiet = $Action -in 'background', 'check'
 $script:Mutex = $null
+$script:SpotxTemp = ''
+$script:Closed = $false
 $script:Locked = $false
 
 function Write-Log($text) {
@@ -75,7 +78,7 @@ function Write-Atomic($path, $text, [switch]$Bom) {
 
 function Read-State {
   $s = [ordered]@{
-    mode = 'off'; blockUpdates = $false; defender = $false; spotifyVersion = ''; spotxCommit = ''
+    mode = 'off'; blockUpdates = $false; defender = $false; spotifyVersion = ''; spotxCommit = ''; spotxId = ''; latestSpotx = ''
     autoUpdate = $true; lastCheck = ''; updateUrl = ''; installerBuild = 0; pendingApply = $false
     skip = ''; latestSpicetify = ''; latestMarketplace = ''; latestInstaller = ''; latestInstallerBuild = 0
   }
@@ -339,9 +342,32 @@ function Get-SpotxScript {
   throw 'SpotX could not be downloaded from GitHub or its mirror.'
 }
 
-function Invoke-SpotX($state, [switch]$Unattended) {
-  $s = Get-SpotxScript
+# Fingerprint of the two files that decide what SpotX does. Pass the run.ps1 that is about to run to use that one. Read as plain files, so GitHub's API limit doesn't matter.
+function Get-SpotxId($script) {
+  $sha = [Security.Cryptography.SHA256]::Create()
   try {
+    $ids = foreach ($part in @{ Path = 'run.ps1'; Look = 'SpotX' }, @{ Path = 'patches/patches.json'; Look = '^\s*\{' }) {
+      if ($script -and $part.Path -eq 'run.ps1') {
+        $bytes = [IO.File]::ReadAllBytes($script)
+      } else {
+        $resp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -UserAgent $UserAgent -Uri "$SpotxMain/$($part.Path)"
+        $bytes = $resp.RawContentStream.ToArray()
+      }
+      if ([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) -notmatch $part.Look) { throw "unexpected $($part.Path)" }
+      [BitConverter]::ToString($sha.ComputeHash($bytes), 0, 8) -replace '-', ''
+    }
+    $ids -join '-'
+  } catch {
+    Write-Log "SpotX version check failed: $($_.Exception.Message)"
+    ''
+  } finally { $sha.Dispose() }
+}
+
+function Test-SpotxOutdated($state) { $state.mode -eq 'max' -and $state.latestSpotx -and $state.latestSpotx -ne [string]$state.spotxId }
+
+function Invoke-SpotX($state, $s, [switch]$Unattended) {
+  try {
+    $id = if ($s.Mirror) { '' } else { Get-SpotxId $s.File }
     $a = @('-NoProfile')
     if ($Unattended) { $a += '-NonInteractive' }
     $a += @('-ExecutionPolicy', 'Bypass', '-File', $s.File,
@@ -357,6 +383,8 @@ function Invoke-SpotX($state, [switch]$Unattended) {
     $ErrorActionPreference = 'Stop'
     if (-not (Test-SpotxPatched)) { throw "SpotX did not finish patching Spotify (exit code $code)." }
     $state.spotxCommit = $s.Commit
+    $state.spotxId = $id
+    $state.latestSpotx = $id
   } finally {
     Remove-Item -LiteralPath $s.Dir -Recurse -Force -ErrorAction SilentlyContinue
   }
@@ -443,6 +471,10 @@ function Set-Mode($state, $mode, [switch]$Unattended) {
     Say 'Windows Smart App Control is on and blocks the Spotify that SpotX changed, so this PC now uses Standard.' 'Yellow'
     $mode = 'standard'
   }
+  if ($mode -eq 'max') {
+    $spotx = Get-SpotxScript
+    $script:SpotxTemp = $spotx.Dir
+  }
   Stop-Spotify
   $wasApplied = Test-Applied
   if ($wasApplied) {
@@ -472,7 +504,7 @@ function Set-Mode($state, $mode, [switch]$Unattended) {
       }
       Remove-StrayXpuiFolder
       Save-Original
-      Invoke-SpotX $state -Unattended:$Unattended
+      Invoke-SpotX $state $spotx -Unattended:$Unattended
       Set-CliDefaults
       Ensure-Backup
       Install-Extension
@@ -493,11 +525,15 @@ function Set-Mode($state, $mode, [switch]$Unattended) {
   $applyArgs = @('apply')
   if ($NoStart) { $applyArgs = @('-n', 'apply') }
   $rc = Invoke-Spx @applyArgs
-  if ($rc -ne 0) { throw "Spicetify apply failed with exit code $rc." }
+  if ($rc -ne 0) {
+    $state.pendingApply = $true
+    Save-State $state
+    throw "Spicetify apply failed with exit code $rc."
+  }
   0
 }
 
-function Update-Layer($state, [switch]$Rebackup) {
+function Update-Layer($state, [switch]$Rebackup, [switch]$WithPatches) {
   if (-not (Test-Path -LiteralPath $SpxExe) -or -not (Test-Path -LiteralPath $SpotifyExe)) { return }
   $applied = Test-Applied
   Set-CliDefaults
@@ -507,7 +543,7 @@ function Update-Layer($state, [switch]$Rebackup) {
     if ((Invoke-Spx -n backup) -ne 0) { throw 'Spicetify could not back up Spotify.' }
   }
   if ($state.mode -ne 'off') { Install-Extension }
-  if ($state.mode -eq 'standard') { $null = Set-Patches }
+  if ($state.mode -eq 'standard' -or $WithPatches) { $null = Set-Patches }
   $rc = Invoke-Spx -n apply
   if ($rc -ne 0) { throw "Spicetify apply failed with exit code $rc." }
   if (-not (Test-MaxOutdated $state)) { $state.spotifyVersion = Get-SpotifyVersion }
@@ -529,6 +565,30 @@ function Set-ModeClosed($state, $mode) {
   $script:NoStart = $true
   try { $null = Set-Mode $state $mode -Unattended }
   finally { $script:NoStart = $was }
+}
+
+# Puts SpotX in again after SpotX or Spotify changed. If that fails, Spotify keeps Adfree and the next check tries again.
+function Update-Spotx($state) {
+  try {
+    Set-ModeClosed $state 'max'
+    return $true
+  } catch {
+    Say "Could not update SpotX: $($_.Exception.Message)" 'Yellow'
+  }
+  $state.latestSpotx = ''
+  Save-State $state
+  # A layer that is already on a new Spotify was put there without SpotX.
+  $lost = if (Test-Applied) { Test-MaxOutdated $state } else { -not (Test-SpotxPatched) }
+  if ($lost -or -not (Test-Applied) -or $state.pendingApply) {
+    Stop-Spotify
+    if ($lost) {
+      $null = Restore-SpotX
+      $state.spotxId = ''
+    }
+    Update-Layer $state -WithPatches:$lost
+    Save-State $state
+  }
+  $false
 }
 
 function Start-Spotify([switch]$Minimized) {
@@ -779,7 +839,8 @@ function Write-LatestCache($state) {
   $staged = @(foreach ($n in Get-Staged) {
       $label = switch ($n) { 'cli' { 'Spicetify' } 'marketplace' { 'Marketplace' } default { 'Installer' } }
       "$label v$(Get-StagedVersion $n)"
-    }) -join ', '
+    }
+    if (Test-SpotxOutdated $state) { 'SpotX' }) -join ', '
   $auto = if ($state.autoUpdate) { '1' } else { '0' }
   $checked = ''
   try { if ($state.lastCheck) { $checked = '{0:yyyy-MM-dd HH:mm}' -f ([datetime]::Parse([string]$state.lastCheck, [Globalization.CultureInfo]::InvariantCulture).ToLocalTime()) } } catch { }
@@ -837,6 +898,10 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
       }
     }
   } catch { Say "Installer update check failed: $($_.Exception.Message)" 'Yellow' }
+  if ($stage -and $state.mode -eq 'max') {
+    $id = Get-SpotxId
+    if ($id) { $found.latestSpotx = $id }
+  }
   if (Enter-Lock 60) {
     try {
       $fresh = Read-State
@@ -1048,7 +1113,8 @@ function Watch-SpotifyUpdate($state) {
       $was = $script:NoStart
       $script:NoStart = $true
       try {
-        if ($fresh.mode -in 'standard', 'max') { $null = Set-Mode $fresh $fresh.mode -Unattended }
+        if ($fresh.mode -eq 'max') { $null = Update-Spotx $fresh }
+        elseif ($fresh.mode -eq 'standard') { $null = Set-Mode $fresh 'standard' -Unattended }
         else { Stop-Spotify; Update-Layer $fresh -Rebackup; Save-State $fresh }
       } catch { Write-Log ('ERROR: ' + $_.Exception.Message) }
       finally { $script:NoStart = $was }
@@ -1110,19 +1176,21 @@ try {
       Say 'Checking for updates...' 'Cyan'
       Invoke-Check $state -Now -StageAlways
       $blocked = Test-MaxBlocked $state
-      if (-not @(Get-Staged).Count -and -not $blocked) {
+      if (-not @(Get-Staged).Count -and -not $blocked -and -not (Test-SpotxOutdated $state)) {
         Say 'Everything is up to date.' 'Green'
         exit 0
       }
       if (-not (Enter-Lock 600)) { throw 'Another Spicetify Installer task is busy.' }
       $state = Read-State
       $blocked = Test-MaxBlocked $state
-      if (-not @(Get-Staged).Count -and -not $blocked) { exit 0 }
+      if (-not @(Get-Staged).Count -and -not $blocked -and -not (Test-SpotxOutdated $state)) { exit 0 }
+      $script:Closed = $true
       Stop-Spotify
       $r = Invoke-StagedUpdates $state
-      if ($blocked -or (Test-MaxOutdated $state)) { Set-ModeClosed $state 'max' }
-      if (-not $r.Done.Count -and -not $blocked) { exit 1 }
+      $repaired = $false
+      if ($blocked -or (Test-MaxOutdated $state) -or (Test-SpotxOutdated $state)) { $repaired = Update-Spotx $state }
       Start-Spotify
+      if (-not $r.Done.Count -and -not $repaired) { exit 1 }
       exit 0
     }
     'launch' {
@@ -1131,7 +1199,7 @@ try {
       $hasSpx = Test-Path -LiteralPath $SpxExe
       $changed = $ver -ne [string]$state.spotifyVersion
       $need = $Force -or @(Get-Staged).Count -gt 0 -or $state.pendingApply -or ($hasSpx -and ($changed -or -not (Test-Applied)))
-      if ($hasSpx -and (Test-MaxBlocked $state)) { $need = $true }
+      if ($hasSpx -and ((Test-MaxBlocked $state) -or (Test-SpotxOutdated $state))) { $need = $true }
       if (-not $need -and $hasSpx -and $state.mode -ne 'off' -and -not (Test-ExtensionCurrent)) { $need = $true }
       if ($need -and (Test-SpotifyRunning)) {
         $need = $hasSpx -and $state.mode -in 'standard', 'max' -and ($changed -or (Test-MaxBlocked $state) -or -not (Test-Applied))
@@ -1148,8 +1216,10 @@ try {
             $ver = Get-SpotifyVersion
             $changed = $ver -ne [string]$state.spotifyVersion
             if ($hasSpx -and (Test-Path -LiteralPath $SpotifyExe)) {
-              if ($state.mode -in 'standard', 'max' -and ($Force -or $changed -or (Test-MaxBlocked $state) -or -not (Test-Applied))) {
-                Set-ModeClosed $state $state.mode
+              if ($state.mode -eq 'max' -and ($Force -or $changed -or (Test-MaxBlocked $state) -or -not (Test-Applied) -or (Test-SpotxOutdated $state))) {
+                $null = Update-Spotx $state
+              } elseif ($state.mode -eq 'standard' -and ($Force -or $changed -or -not (Test-Applied))) {
+                Set-ModeClosed $state 'standard'
               } elseif ($changed -or $state.pendingApply -or -not (Test-Applied)) {
                 Update-Layer $state -Rebackup:($changed -or -not (Test-Applied))
                 Save-State $state
@@ -1175,8 +1245,9 @@ try {
   }
 } catch {
   Say ('ERROR: ' + $_.Exception.Message) 'Red'
-  if ($Action -eq 'launch') { Start-Spotify }
+  if ($Action -eq 'launch' -or $script:Closed) { Start-Spotify }
   exit 1
 } finally {
+  if ($script:SpotxTemp) { Remove-Item -LiteralPath $script:SpotxTemp -Recurse -Force -ErrorAction SilentlyContinue }
   Exit-Lock
 }

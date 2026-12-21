@@ -34,10 +34,11 @@ def make_fake(path, script, version=""):
 # The tests must never close or start the real Spotify, use the real PowerShell for SpotX, or share the real lock.
 fake_ps = os.path.join(work, "bin", "spotx-stand-in.exe")
 FAKE_SPOTX_SCRIPT = """function Get-SpotxScript {
+  if ($env:SPX_TEST_NO_SPOTX) { throw 'SpotX could not be downloaded' }
   $dir = Join-Path $env:TEMP ('spx-spotx-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $dir | Out-Null
   $file = Join-Path $dir 'run.ps1'
-  [IO.File]::WriteAllText($file, '# test stand-in')
+  [IO.File]::WriteAllText($file, '# SpotX' + $env:SPX_TEST_OLD_SPOTX)
   [pscustomobject]@{ Dir = $dir; File = $file; Mirror = $false; Commit = 'test' }
 }"""
 
@@ -50,6 +51,7 @@ def test_engine():
         (r"\(Join-Path \$PSHOME 'powershell\.exe'\)", "'" + fake_ps.replace("'", "''") + "'", 3),
         (r"Local\\SpicetifyInstallerEngine", "Local\\SpicetifyInstallerEngineTest", 1),
         (r"(?ms)^function Test-SmartAppControl \{$.*?^\}$", "function Test-SmartAppControl { $env:SPX_TEST_SAC -eq '1' }", 1),
+        (r"(?m)^\$SpotxMain = '.*'$", "$SpotxMain = $env:SPX_TEST_SPOTX", 1),
         # SpotX itself is never downloaded here: fake_spotx.py plays its part.
         (r"(?ms)^function Get-SpotxScript \{$.*?^\}$", FAKE_SPOTX_SCRIPT, 1),
     ):
@@ -364,6 +366,7 @@ check(state()["installerBuild"] == 300 and "installer:303" in state()["skip"], "
 check(not os.path.exists(os.path.join(inst, "installer", "Spicetify_Installer-303.bat")), "installer update that can't be applied: new installer removed")
 
 def update_spotify(version):
+    open(os.path.join(spotify, "Spotify.dll"), "w").write("updated dll")
     shutil.rmtree(os.path.join(apps, "xpui"))
     with zipfile.ZipFile(os.path.join(apps, "xpui.spa"), "w") as z:
         z.writestr("xpui.js", stock_js.encode())
@@ -410,6 +413,113 @@ run("check", "-Force")
 run("update", "-NoStart")
 check(state()["mode"] == "standard", "Smart App Control, update: a Max PC moves to Standard")
 del env["SPX_TEST_SAC"]
+run("standard", "-NoStart")
+
+def spotx_release(n):
+    os.makedirs(os.path.join(srv_dir, "spotx", "patches"), exist_ok=True)
+    open(os.path.join(srv_dir, "spotx", "run.ps1"), "w").write("# SpotX")
+    open(os.path.join(srv_dir, "spotx", "patches", "patches.json"), "w").write(json.dumps({"n": n}))
+env["SPX_TEST_SPOTX"] = f"{base_url}/spotx"
+spotx_release(1)
+write_state(autoUpdate=True)
+run("check", "-Force")
+check(state()["latestSpotx"] == "", "SpotX update: not looked for on Standard")
+run("max", "-NoStart")
+first = state()["spotxId"]
+check(len(first) == 33 and state()["latestSpotx"] == first, "SpotX update: the version that patched Spotify is remembered")
+before = spotx_runs()
+run("check", "-Force")
+run("launch", "-NoStart")
+check(spotx_runs() == before, "SpotX update: same version isn't patched in again")
+spotx_release(2)
+write_state(autoUpdate=False)
+run("check", "-Force")
+run("launch", "-NoStart")
+check(spotx_runs() == before, "SpotX update: left alone when automatic updates are off")
+write_state(autoUpdate=True)
+run("check", "-Force")
+check("SpotX" in text(inst, "cache", "latest.cmd"), "SpotX update: shown as ready to install")
+env["SPX_TEST_RUNNING"] = "1"
+run("launch", "-NoStart")
+check(spotx_runs() == before, "SpotX update: waits while Spotify is open")
+del env["SPX_TEST_RUNNING"]
+opened = starts()
+run("launch")
+check(spotx_runs() == before + 1 and state()["spotxId"] == state()["latestSpotx"] != first, "SpotX update: patched in at the next open")
+check(starts() == opened + 1, "SpotX update: Spotify opens once")
+run("launch", "-NoStart")
+check(spotx_runs() == before + 1, "SpotX update: only patched in once")
+spotx_release(3)
+run("update", "-NoStart")
+check(spotx_runs() == before + 2 and state()["spotxId"] == state()["latestSpotx"], "SpotX update: Check and update now patches it in too")
+spotx_release(4)
+update_spotify("0.0.0")
+opened = starts()
+run("update")
+check(spotx_runs() == before + 3 and starts() == opened + 1, "SpotX update: Check and update now also works when Spotify updated too")
+env["SPX_TEST_OLD_SPOTX"] = " older"
+run("max", "-NoStart")
+del env["SPX_TEST_OLD_SPOTX"]
+run("check", "-Force")
+check(state()["latestSpotx"] != state()["spotxId"], "SpotX update: an older copy that ran isn't mistaken for the newest")
+run("launch", "-NoStart")
+check(state()["latestSpotx"] == state()["spotxId"], "SpotX update: the older copy is replaced")
+before = spotx_runs() - 2
+spotx_release(5)
+env["SPX_TEST_NO_SPOTX"] = "1"
+opened = starts()
+run("update", expect=1)
+del env["SPX_TEST_NO_SPOTX"]
+check(starts() == opened + 1, "SpotX update that can't download: Check and update now still opens Spotify")
+run("check", "-Force")
+env["SPX_TEST_NO_SPOTX"] = "1"
+run("launch", "-NoStart")
+check(spotx_runs() == before + 2 and "patched by spotx" in text(apps, "xpui", "xpui.js").lower(), "SpotX update that can't download: Spotify keeps the SpotX it had")
+del env["SPX_TEST_NO_SPOTX"]
+run("check", "-Force")
+env["SPX_TEST_SPOTX_FAIL"] = "1"
+out = run("launch", "-NoStart")
+del env["SPX_TEST_SPOTX_FAIL"]
+check("Could not update SpotX" in out and os.path.isdir(os.path.join(apps, "xpui")) and "adfree.js" in open(ini).read(), "SpotX update that breaks: Spotify still gets Adfree")
+check(len(patch_keys()) == 12, "SpotX update that breaks: Standard's patches used")
+check(open(os.path.join(spotify, "Spotify.dll")).read() == "updated dll", "SpotX update that breaks: Spotify's own files are back")
+now = spotx_runs()
+run("launch", "-NoStart")
+check(spotx_runs() == now, "SpotX update that breaks: not tried again at every open")
+run("check", "-Force")
+run("launch", "-NoStart")
+check(state()["spotxId"] == state()["latestSpotx"] != "" and "patched by spotx" in text(apps, "xpui", "xpui.js").lower() and not patch_keys(), "SpotX update that breaks: the next check tries again and it works")
+spotx_release(6)
+update_spotify("0.0.0")
+env["SPX_TEST_SPOTX_FAIL"] = "1"
+opened = starts()
+run("update", expect=1)
+check(starts() == opened + 1 and len(patch_keys()) == 12 and text(spotify, "Spotify.dll") == "updated dll" and os.path.isdir(os.path.join(apps, "xpui")), "SpotX breaks after a Spotify update: files back, Adfree on, Spotify opens")
+del env["SPX_TEST_SPOTX_FAIL"]
+run("launch", "-NoStart")
+check(state()["spotifyVersion"] != "0.0.0" and "patched by spotx" in text(apps, "xpui", "xpui.js").lower() and not patch_keys(), "SpotX breaks after a Spotify update: repaired at the next open")
+spotx_release(7)
+run("check", "-Force")
+fail_next_apply()
+run("launch", "-NoStart")
+check(state()["pendingApply"] is False and os.path.isdir(os.path.join(apps, "xpui")), "SpotX update where Spicetify fails once: Spicetify is put in again")
+env["SPX_TEST_SPOTX_FAIL"] = "1"
+run("launch", "-Force", "-NoStart")
+del env["SPX_TEST_SPOTX_FAIL"]
+check(state()["spotxId"] == "" and len(patch_keys()) == 12, "same SpotX breaks when it is put in again: known to be gone")
+run("check", "-Force")
+run("launch", "-NoStart")
+check(state()["spotxId"] == state()["latestSpotx"] != "" and not patch_keys(), "same SpotX breaks when it is put in again: back after the next check")
+release("spicetify/marketplace", "1.0.15", [market_zip("1.0.15")])
+run("check", "-Force")
+update_spotify("0.0.0")
+env["SPX_TEST_NO_SPOTX"] = "1"
+run("launch", "-NoStart")
+del env["SPX_TEST_NO_SPOTX"]
+check("Marketplace v1.0.15" in text(market, "extension.js") and len(patch_keys()) == 12, "Spotify and Marketplace updated but SpotX can't download: Standard's patches used")
+run("launch", "-NoStart")
+check(state()["spotifyVersion"] != "0.0.0" and not patch_keys(), "Spotify and Marketplace updated but SpotX can't download: SpotX is back at the next open")
+check(not [n for n in os.listdir(temp) if n.startswith("spx-spotx-")], "SpotX update: no temporary folders left")
 run("standard", "-NoStart")
 
 for args, field, want in ((["autoupdate", "-Value", "off"], "autoUpdate", False), (["prepare"], "autoUpdate", False)):

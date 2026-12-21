@@ -23,8 +23,8 @@ goto begin
 :begin
 setlocal EnableExtensions DisableDelayedExpansion
 title Spicetify Installer
-set "SPX_VERSION=2.1.2"
-set SPX_BUILD=212
+set "SPX_VERSION=2.1.3"
+set SPX_BUILD=213
 set "SPX_UPDATE_URL="
 set "SPX_SELF=%~f0"
 set "SPX_DIR=%LOCALAPPDATA%\spicetify"
@@ -265,6 +265,8 @@ echo   - Spotify's menu at the top right now has an %C%Adfree%N% entry with
 echo     on/off switches.
 echo   - Open Spotify from the %C%Spotify (Ad-free)%N% shortcut. After a Spotify
 echo     update it turns ad blocking back on by itself.
+echo   - Got Spotify pinned to your taskbar? Unpin it and pin %C%Spotify (Ad-free)%N%
+echo     instead. The normal pin doesn't check for updates.
 echo   - If an ad still slips through, restart Spotify once.
 goto back
 
@@ -319,6 +321,8 @@ echo.
 echo   - Open Spotify from the new %C%Spotify (Ad-free)%N% shortcut on your
 echo     desktop or Start menu. After a Spotify update it patches Spotify
 echo     again before it opens, so that first start takes about a minute.
+echo   - Got Spotify pinned to your taskbar? Unpin it and pin %C%Spotify (Ad-free)%N%
+echo     instead. The normal pin doesn't check for updates.
 echo   - Something broke? Come back, press 2, then 1 to use Standard instead.
 goto back
 
@@ -568,13 +572,15 @@ if not defined V_LASTCHECK echo   Last checked        Not yet
 if defined V_STAGED echo   Ready to install    %G%%V_STAGED%%N%
 if defined V_STAGED echo                       installs the next time Spotify opens
 echo.
-echo   What keeps itself up to date:
+echo   You don't need to open this installer for updates. Open Spotify with
+echo   %C%Spotify ^(Ad-free^)%N% and these keep themselves up to date:
 echo    - Spicetify and Marketplace: checked twice a day, installed the next
 echo      time Spotify opens, and the old version comes back if one breaks.
 echo    - When Spotify updates itself, your theme and ad blocking are set up
 echo      again straight away.
 echo    - Adfree refreshes its list of ad switches inside Spotify every 12 hours.
-echo    - SpotX ^(Max only^) is downloaded fresh every time it patches Spotify.
+echo    - SpotX ^(Max only^): checked twice a day, and a newer one goes into
+echo      Spotify the next time it opens.
 if defined SPX_UPDATE_URL echo    - This installer and Adfree itself: from its own GitHub page, twice a day.
 echo.
 echo   [1]  Check and update now %C%^(Spotify closes if there is something to install^)%N%

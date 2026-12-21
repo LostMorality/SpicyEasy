@@ -18,6 +18,10 @@ if "patched by spotx" in js.lower():
         if os.path.exists(os.path.join(path, a)):
             os.replace(os.path.join(path, a), os.path.join(path, b))
     js = zipfile.ZipFile(spa).read("xpui.js").decode()
+if os.environ.get("SPX_TEST_SPOTX_FAIL"):
+    shutil.copy(os.path.join(path, "Spotify.dll"), os.path.join(path, "Spotify.dll.bak"))
+    open(os.path.join(path, "Spotify.dll"), "w").write("half patched")
+    print("SpotX broke"); sys.exit(1)
 shutil.copy(spa, bak)
 for n in ("Spotify.dll", "Spotify.exe", "chrome_elf.dll"):
     shutil.copy(os.path.join(path, n), os.path.join(path, n.replace(".exe", "").replace(".dll", ".dll") + ".bak") if n != "Spotify.exe" else os.path.join(path, "Spotify.bak"))
