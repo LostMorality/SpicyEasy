@@ -23,8 +23,8 @@ goto begin
 :begin
 setlocal EnableExtensions DisableDelayedExpansion
 title Spicetify Installer
-set "SPX_VERSION=2.1.3"
-set SPX_BUILD=213
+set "SPX_VERSION=2.1.4"
+set SPX_BUILD=214
 set "SPX_UPDATE_URL=https://github.com/LostMorality/SpicyEasy/releases/latest/download/update.json"
 set "SPX_SELF=%~f0"
 set "SPX_DIR=%LOCALAPPDATA%\spicetify"
@@ -760,8 +760,8 @@ echo.
 echo   - Scroll up and look for red text. That's the problem.
 echo   - Close Spotify all the way and try again.
 :failhelp
-echo   - Still stuck? Take a screenshot of this window and ask for help at
-echo     %C%github.com/LostMorality/SpicyEasy/issues%N%
+echo   - Still stuck? Take a screenshot of this window and send it to
+echo     %C%nolifepops%N% on Discord.
 :back
 del "%SPX_CACHE%\status.cmd" 2>nul
 echo.
