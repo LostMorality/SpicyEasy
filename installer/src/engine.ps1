@@ -392,6 +392,10 @@ function Test-BlockError($e) {
 }
 
 function Get-SpotxScript {
+  # The antivirus can hold a blocked folder for a moment, so the next run clears what it left.
+  Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'spx-spotx-*' -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-1) } |
+    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
   $dir = Join-Path $env:TEMP ('spx-spotx-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $dir | Out-Null
   foreach ($src in $SpotxSources) {

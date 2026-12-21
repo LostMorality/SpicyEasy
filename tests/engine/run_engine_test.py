@@ -674,6 +674,10 @@ $msg = 'ok'
 try { $s = Get-SpotxScript; Remove-Item -LiteralPath $s.Dir -Recurse -Force } catch { $msg = $_.Exception.Message }
 "$Case|$script:Tries|$script:SpotxBlocked|$msg"
 """)
+old_left, new_left = (os.path.join(temp, "spx-spotx-" + n) for n in ("old", "new"))
+for left in (old_left, new_left):
+    os.makedirs(left)
+os.utime(old_left, (time.time() - 7200,) * 2)
 for case, tries, blocked, says in (("fine", 1, False, "ok"), ("offline", 2, False, "GitHub or its mirror"), ("denied", 1, True, "antivirus"), ("removed", 1, True, "antivirus"), ("virus", 1, True, "antivirus")):
     r = subprocess.run([pwsh, *ps_args, "-File", probe, "-Case", case], env=env, capture_output=True, text=True)
     out = r.stdout.strip()
@@ -681,6 +685,8 @@ for case, tries, blocked, says in (("fine", 1, False, "ok"), ("offline", 2, Fals
     if not ok:
         print(out, r.stderr)
     check(ok, f"SpotX download, {case}: " + ("antivirus named, mirror left alone" if blocked else "handled"))
+check(not os.path.exists(old_left) and os.path.isdir(new_left), "SpotX download: an old leftover folder is cleared, a recent one is left alone")
+os.rmdir(new_left)
 check(not [n for n in os.listdir(temp) if n.startswith("spx-spotx-")], "SpotX download: no temporary folders left")
 env["SPX_NO_OPEN_CHECK"] = "1"
 run("standard", "-NoStart")
