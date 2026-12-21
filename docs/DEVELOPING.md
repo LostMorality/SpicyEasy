@@ -46,7 +46,7 @@
 - Spotify's own updates: when Spotify has an update waiting, the launcher starts a hidden watcher that re-applies Spicetify and ad blocking as soon as the new Spotify is in place.
 - Opening at login: Fix menu [8] turns Spotify's own "open when my PC starts" setting on or off. Nothing else is added to startup. If Spotify updated itself before you signed in, open Spotify (Ad-free) once and it re-applies ad blocking (or block Spotify updates with Fix [6]).
 - Adfree's experiment list: refreshed inside Spotify every 12 hours from SpotX.
-- SpotX (Max): the check fingerprints SpotX's `run.ps1` and `patches.json`. When they differ from the ones that patched Spotify, SpotX runs again before Spotify opens. If the download fails, nothing is touched. If patching fails, Spotify gets Adfree with Standard's patches until a later opening tries again.
+- SpotX (Max): the check fingerprints SpotX's `run.ps1` and `patches.json`. When they differ from the ones that patched Spotify, SpotX runs again before Spotify opens. If the download fails, nothing is touched. If patching fails, Spotify gets Adfree with Standard's patches until a later opening tries again. If an antivirus blocks SpotX (the finished download can't be read or is gone), the mirror isn't tried and `spotxBlocked` is saved. From then on only picking Max or "Check and update now" downloads SpotX again. The SpotX already in Spotify stays, and after a Spotify update Standard's patches take over.
 - The installer and Adfree itself: only when the installer is built with an update link (below). Updates must be signed with the key of whoever built it.
 - The `[U]` menu shows all of this, checks now, and turns automatic updates on or off.
 

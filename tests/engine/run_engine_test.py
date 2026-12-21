@@ -34,11 +34,14 @@ def make_fake(path, script, version=""):
 # The tests must never close or start the real Spotify, use the real PowerShell for SpotX, or share the real lock.
 fake_ps = os.path.join(work, "bin", "spotx-stand-in.exe")
 FAKE_SPOTX_SCRIPT = """function Get-SpotxScript {
+  [IO.File]::AppendAllText((Join-Path $env:LOCALAPPDATA 'spotx-asked.log'), 'x')
+  if ($env:SPX_TEST_AV) { $script:SpotxBlocked = $true; throw $AntivirusText }
   if ($env:SPX_TEST_NO_SPOTX) { throw 'SpotX could not be downloaded' }
   $dir = Join-Path $env:TEMP ('spx-spotx-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $dir | Out-Null
   $file = Join-Path $dir 'run.ps1'
   [IO.File]::WriteAllText($file, '# SpotX' + $env:SPX_TEST_OLD_SPOTX)
+  if ($env:SPX_TEST_AV_LATE) { Remove-Item -LiteralPath $file }
   [pscustomobject]@{ Dir = $dir; File = $file; Mirror = $false; Commit = 'test' }
 }"""
 
@@ -599,6 +602,86 @@ opened = starts()
 run("launch")
 check(starts() == opened + 1 and state()["lastCheck"] == "", "opening offline: Spotify still opens")
 env["SPX_RELEASE_API"], env["SPX_TEST_SPOTX"], env["SPX_UPDATE_URL"] = api, spotx_url, upd
+env["SPX_NO_OPEN_CHECK"] = "1"
+run("standard", "-NoStart")
+
+# An antivirus that blocks SpotX: said once, then left alone until the user asks.
+def spotx_asked():
+    return len(text(local, "spotx-asked.log"))
+del env["SPX_NO_OPEN_CHECK"]
+write_state(autoUpdate=True, heldUpdates="")
+env["SPX_TEST_AV"] = "1"
+out = run("max", "-NoStart", expect=1)
+check(state()["mode"] == "standard" and "antivirus blocked SpotX" in out and "Spotify was not changed" in out, "antivirus, picking Max: Standard stays and the reason is clear")
+del env["SPX_TEST_AV"]
+run("max", "-NoStart")
+check(state()["mode"] == "max" and state()["spotxBlocked"] is False, "antivirus, picking Max again once it's allowed: works")
+env["SPX_TEST_AV"] = "1"
+spotx_release(30)
+before, asked, opened = spotx_runs(), spotx_asked(), starts()
+out = run("launch")
+check("antivirus blocked SpotX" in out and state()["spotxBlocked"] is True and spotx_asked() == asked + 1 and starts() == opened + 1, "antivirus, new SpotX: says so and Spotify opens")
+check(spotx_runs() == before and "patched by spotx" in text(apps, "xpui", "xpui.js").lower() and not patch_keys(), "antivirus, new SpotX: the SpotX that is already in stays")
+check('set "V_SPOTXAV=1"' in text(inst, "cache", "latest.cmd") and 'set "V_STAGED="' in text(inst, "cache", "latest.cmd"), "antivirus: the Updates page says so")
+spotx_release(31)
+run("check", "-Force")
+out = run("launch")
+check(spotx_asked() == asked + 1 and "SpotX" not in out and starts() == opened + 2, "antivirus, another new SpotX: not tried again, so no more warnings")
+release("spicetify/marketplace", "1.0.30", [market_zip("1.0.30")])
+run("launch", "-NoStart")
+check("Marketplace v1.0.30" in text(market, "extension.js") and spotx_asked() == asked + 1, "antivirus: everything else still updates")
+update_spotify("0.0.0")
+run("launch", "-NoStart")
+check(spotx_asked() == asked + 1 and len(patch_keys()) == 12 and state()["spotifyVersion"] != "0.0.0", "antivirus, new Spotify: Standard's blocking takes over without asking for SpotX")
+out = run("launch", "-NoStart")
+check("Getting Spotify ready" not in out, "antivirus, new Spotify: only repaired once")
+run("update", "-NoStart", expect=1)
+check(spotx_asked() == asked + 2 and state()["spotxBlocked"] is True, "antivirus: Check and update now does try again")
+del env["SPX_TEST_AV"]
+run("update", "-NoStart")
+check(state()["spotxBlocked"] is False and spotx_runs() == before + 1 and "patched by spotx" in text(apps, "xpui", "xpui.js").lower() and not patch_keys(), "antivirus allows it again: Check and update now puts SpotX back")
+check('set "V_SPOTXAV="' in text(inst, "cache", "latest.cmd"), "antivirus allows it again: the Updates page is clean")
+env["SPX_TEST_AV_LATE"] = env["SPX_TEST_SPOTX_FAIL"] = "1"
+out = run("max", "-NoStart", expect=1)
+check("antivirus blocked SpotX" in out and state()["spotxBlocked"] is True, "antivirus takes SpotX away just before it runs: named and remembered")
+del env["SPX_TEST_AV_LATE"]; del env["SPX_TEST_SPOTX_FAIL"]
+asked = spotx_asked()
+run("launch", "-NoStart")
+check(spotx_asked() == asked and len(patch_keys()) == 12 and os.path.isdir(os.path.join(apps, "xpui")), "antivirus takes SpotX away just before it runs: the next opening uses Standard's blocking")
+run("max", "-NoStart")
+check(state()["spotxBlocked"] is False and not patch_keys(), "antivirus takes SpotX away just before it runs: picking Max later works")
+
+# The real download code, with a stand-in for the download itself.
+engine_src = open(os.path.join(root, "installer", "src", "engine.ps1"), encoding="utf-8-sig").read().replace("\r\n", "\n")
+parts = [re.search(p, engine_src).group(0) for p in (r"(?m)^\$AntivirusText = .*$", r"(?ms)^\$SpotxSources = @\($.*?^\)$", *(r"(?ms)^function " + n + r"\b.*?^\}$" for n in ("Test-FileBlocked", "Test-BlockError", "Get-SpotxScript")))]
+probe = os.path.join(work, "download-test.ps1")
+open(probe, "w", encoding="utf-8").write("param($Case)\n$ErrorActionPreference = 'Stop'\n$script:SpotxBlocked = $false\n$script:Tries = 0\nfunction Say($t, $c) { }\nfunction Invoke-RestMethod { throw 'offline' }\n" + "\n".join(parts) + """
+function Invoke-WebRequest([switch]$UseBasicParsing, $TimeoutSec, $UserAgent, $Uri, $OutFile) {
+  $script:Tries++
+  if ($Case -eq 'offline') { throw (New-Object Net.WebException 'no connection') }
+  if ($Case -eq 'virus') { throw (New-Object IO.IOException 'blocked', -2147024671) }
+  if ($Case -eq 'removed') { return }
+  [IO.File]::WriteAllText($OutFile, '# SpotX' + ('x' * 100001))
+  if ($Case -eq 'denied' -and $env:OS -ne 'Windows_NT') { throw (New-Object UnauthorizedAccessException 'denied') }
+  if ($Case -eq 'denied') {
+    $acl = Get-Acl -LiteralPath $OutFile
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule $me, 'ReadData', 'Deny'))
+    Set-Acl -LiteralPath $OutFile -AclObject $acl
+  }
+}
+$msg = 'ok'
+try { $s = Get-SpotxScript; Remove-Item -LiteralPath $s.Dir -Recurse -Force } catch { $msg = $_.Exception.Message }
+"$Case|$script:Tries|$script:SpotxBlocked|$msg"
+""")
+for case, tries, blocked, says in (("fine", 1, False, "ok"), ("offline", 2, False, "GitHub or its mirror"), ("denied", 1, True, "antivirus"), ("removed", 1, True, "antivirus"), ("virus", 1, True, "antivirus")):
+    r = subprocess.run([pwsh, *ps_args, "-File", probe, "-Case", case], env=env, capture_output=True, text=True)
+    out = r.stdout.strip()
+    ok = out.startswith(f"{case}|{tries}|{blocked}|") and says in out
+    if not ok:
+        print(out, r.stderr)
+    check(ok, f"SpotX download, {case}: " + ("antivirus named, mirror left alone" if blocked else "handled"))
+check(not [n for n in os.listdir(temp) if n.startswith("spx-spotx-")], "SpotX download: no temporary folders left")
 env["SPX_NO_OPEN_CHECK"] = "1"
 run("standard", "-NoStart")
 

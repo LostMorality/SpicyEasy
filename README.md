@@ -87,7 +87,7 @@ The two codes should match. The installer is plain text, so you can also open it
 - **Spotify says "Something went wrong"?** Press **Reload page** in Spotify.
 - **"Smart App Control blocked an app"?** Windows 11 turns this on for some new PCs, and it blocks every .bat file that comes from the internet. There is no way around that in SpicyEasy, and it isn't worth switching off a protection for.
 - **Max says it can't work on this PC?** That is Smart App Control again: it won't open a Spotify that SpotX has changed. Standard works with it on.
-- **Max says SpotX could not be downloaded?** Your antivirus may have stopped it. Use Standard instead. Please don't turn your antivirus off for this.
+- **Max says your antivirus blocked SpotX?** Some antivirus programs flag SpotX because it changes Spotify's files. Use Standard instead, which doesn't need it. Please don't turn your antivirus off for this. If you already use Max, it keeps working and everything else still updates. SpotX is left alone until you pick Max or **Check and update now** again.
 - **It says "This window is running as ADMIN"?** Close it and double-click the file the normal way. Spicetify doesn't work well as admin.
 
 Still stuck? [Open an issue](https://github.com/LostMorality/SpicyEasy/issues) with a screenshot of the window.

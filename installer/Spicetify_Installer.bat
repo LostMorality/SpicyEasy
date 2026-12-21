@@ -571,6 +571,7 @@ if defined V_LASTCHECK echo   Last checked        %V_LASTCHECK%
 if not defined V_LASTCHECK echo   Last checked        Not yet
 if defined V_STAGED echo   Ready to install    %G%%V_STAGED%%N%
 if defined V_STAGED echo                       installs the next time Spotify opens
+if defined V_SPOTXAV echo   SpotX               %Y%Blocked by your antivirus, so it stays as it is%N%
 echo.
 echo   You don't need to open this installer for updates. Open Spotify with
 echo   %C%Spotify ^(Ad-free^)%N%. It checks for updates every time and puts them in
@@ -1575,7 +1576,9 @@ $SpotxParts = @(@{ Path = 'run.ps1'; Look = 'SpotX' }, @{ Path = 'patches/patche
 $Quiet = $Action -in 'background', 'check'
 $script:Mutex = $null
 $script:SpotxTemp = ''
+$AntivirusText = 'Your antivirus blocked SpotX, the part of Max that changes Spotify''s own files.'
 $script:Closed = $false
+$script:SpotxBlocked = $false
 $script:Locked = $false
 
 function Write-Log($text) {
@@ -1609,7 +1612,7 @@ function Write-Atomic($path, $text, [switch]$Bom) {
 
 function Read-State {
   $s = [ordered]@{
-    mode = 'off'; blockUpdates = $false; defender = $false; spotifyVersion = ''; spotxCommit = ''; spotxId = ''; latestSpotx = ''
+    mode = 'off'; blockUpdates = $false; defender = $false; spotifyVersion = ''; spotxCommit = ''; spotxId = ''; latestSpotx = ''; spotxBlocked = $false
     autoUpdate = $true; lastCheck = ''; updateUrl = ''; installerBuild = 0; pendingApply = $false
     skip = ''; heldUpdates = ''; latestSpicetify = ''; latestMarketplace = ''; latestInstaller = ''; latestInstallerBuild = 0
   }
@@ -1898,6 +1901,23 @@ function Ensure-Backup {
   if ((Invoke-Spx -n backup) -ne 0) { throw 'Spicetify could not back up Spotify.' }
 }
 
+# True when an antivirus took a finished download away or won't let it be read. 225 and 226 are Windows' own "contains a virus" errors.
+function Test-FileBlocked($file) {
+  try {
+    $f = [IO.File]::OpenRead($file)
+    try { $null = $f.ReadByte() } finally { $f.Dispose() }
+    $false
+  } catch { Test-BlockError $_.Exception }
+}
+
+function Test-BlockError($e) {
+  while ($e) {
+    if ($e -is [UnauthorizedAccessException] -or $e -is [IO.FileNotFoundException] -or ($e.HResult -band 0xFFFF) -in 225, 226) { return $true }
+    $e = $e.InnerException
+  }
+  $false
+}
+
 function Get-SpotxScript {
   $dir = Join-Path $env:TEMP ('spx-spotx-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $dir | Out-Null
@@ -1915,9 +1935,12 @@ function Get-SpotxScript {
       return [pscustomobject]@{ Dir = $dir; File = $file; Mirror = $src.Mirror; Commit = $commit }
     } catch {
       Say "Could not download SpotX from $($src.Url): $($_.Exception.Message)" 'Yellow'
+      # The antivirus has decided, so the mirror isn't tried.
+      if (Test-BlockError $_.Exception) { $script:SpotxBlocked = $true; break }
     }
   }
   Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+  if ($script:SpotxBlocked) { throw $AntivirusText }
   throw 'SpotX could not be downloaded from GitHub or its mirror.'
 }
 
@@ -1947,7 +1970,9 @@ function Get-SpotxId($script) {
 }
 
 function Test-SpotxOutdated($state) {
-  if ($state.mode -ne 'max' -or -not $state.latestSpotx -or $state.latestSpotx -eq [string]$state.spotxId) { return $false }
+  if ($state.mode -ne 'max') { return $false }
+  if ($state.spotxBlocked) { return $Action -eq 'update' }
+  if (-not $state.latestSpotx -or $state.latestSpotx -eq [string]$state.spotxId) { return $false }
   # "Check and update now" always tries again.
   $Action -eq 'update' -or -not (Get-Holds $state).Contains("spotx:$($state.latestSpotx)")
 }
@@ -1968,7 +1993,16 @@ function Invoke-SpotX($state, $s, [switch]$Unattended) {
     else { & (Join-Path $PSHOME 'powershell.exe') @a | Out-Host }
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
-    if (-not (Test-SpotxPatched)) { throw "SpotX did not finish patching Spotify (exit code $code)." }
+    if (-not (Test-SpotxPatched)) {
+      if (Test-FileBlocked $s.File) {
+        $script:SpotxBlocked = $true
+        $state.spotxBlocked = $true
+        Save-State $state
+        throw $AntivirusText
+      }
+      throw "SpotX did not finish patching Spotify (exit code $code)."
+    }
+    $state.spotxBlocked = $false
     $state.spotxCommit = $s.Commit
     $state.spotxId = $id
     $state.latestSpotx = $id
@@ -2059,7 +2093,14 @@ function Set-Mode($state, $mode, [switch]$Unattended) {
     $mode = 'standard'
   }
   if ($mode -eq 'max') {
-    $spotx = Get-SpotxScript
+    try { $spotx = Get-SpotxScript } catch {
+      if ($script:SpotxBlocked) {
+        $state.spotxBlocked = $true
+        Save-State $state
+        if (-not $Unattended) { Say 'Spotify was not changed. Standard works without SpotX.' 'Yellow' }
+      }
+      throw
+    }
     $script:SpotxTemp = $spotx.Dir
   }
   Stop-Spotify
@@ -2160,14 +2201,18 @@ function Set-ModeClosed($state, $mode) {
 }
 
 # Puts SpotX in again after SpotX or Spotify changed. If that fails, Spotify keeps Adfree and the next check tries again.
+# After an antivirus block only the user's own "Check and update now" or picking Max tries again.
 function Update-Spotx($state) {
   try {
+    if ($state.spotxBlocked -and $Action -ne 'update' -and -not (Test-MaxBlocked $state)) { throw $AntivirusText }
     Set-ModeClosed $state 'max'
     return $true
   } catch {
     Say "Could not update SpotX: $($_.Exception.Message)" 'Yellow'
   }
   $state.latestSpotx = ''
+  if ($script:SpotxBlocked) { $state.spotxBlocked = $true }
+  if ($state.spotxBlocked) { Say 'It is left alone until you pick Max or "Check and update now" in the installer.' 'Yellow' }
   Save-State $state
   # A layer that is already on a new Spotify was put there without SpotX.
   $lost = if (Test-Applied) { Test-MaxOutdated $state } else { -not (Test-SpotxPatched) }
@@ -2178,6 +2223,8 @@ function Update-Spotx($state) {
       $state.spotxId = ''
     }
     Update-Layer $state -WithPatches:$lost
+    # This is as good as it gets for this Spotify, so the next opening doesn't do it all again.
+    if ($state.spotxBlocked) { $state.spotifyVersion = Get-SpotifyVersion }
     Save-State $state
   }
   $false
@@ -2432,13 +2479,14 @@ function Write-LatestCache($state) {
       $label = switch ($n) { 'cli' { 'Spicetify' } 'marketplace' { 'Marketplace' } default { 'Installer' } }
       "$label v$(Get-StagedVersion $n)"
     }
-    if (Test-SpotxOutdated $state) { 'SpotX' }) -join ', '
+    if (-not $state.spotxBlocked -and (Test-SpotxOutdated $state)) { 'SpotX' }) -join ', '
   $auto = if ($state.autoUpdate) { '1' } else { '0' }
+  $blocked = if ($state.mode -eq 'max' -and $state.spotxBlocked) { '1' }
   $checked = ''
   try { if ($state.lastCheck) { $checked = '{0:yyyy-MM-dd HH:mm}' -f ([datetime]::Parse([string]$state.lastCheck, [Globalization.CultureInfo]::InvariantCulture).ToLocalTime()) } } catch { }
   $vals = [ordered]@{
     LATEST_SPX = $state.latestSpicetify; LATEST_MP = $state.latestMarketplace; LATEST_INST = $state.latestInstaller
-    STAGED = $staged; AUTOUPD = $auto; LASTCHECK = $checked
+    STAGED = $staged; AUTOUPD = $auto; LASTCHECK = $checked; SPOTXAV = $blocked
   }
   $sb = New-Object Text.StringBuilder
   foreach ($k in $vals.Keys) { [void]$sb.Append('set "V_' + $k + '=' + (([string]$vals[$k]) -replace '[^\w .,:+()-]', '') + '"' + "`r`n") }
@@ -2491,7 +2539,7 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways, [string[]]$Onl
       }
     }
   } catch { Say "Installer update check failed: $($_.Exception.Message)" 'Yellow' }
-  if ($stage -and $state.mode -eq 'max' -and (-not $Only -or 'spotx' -in $Only)) {
+  if ($stage -and $state.mode -eq 'max' -and -not $state.spotxBlocked -and (-not $Only -or 'spotx' -in $Only)) {
     $id = Get-SpotxId
     if ($id) { $found.latestSpotx = $id }
   }
@@ -2514,7 +2562,7 @@ function Get-OnlineVersions($state) {
     if ($env:SPX_RELEASE_API) { $urls[$x.Key] = "$env:SPX_RELEASE_API/$($x.Repo -replace '/', '-').json" } else { $urls[$x.Key] = "https://github.com/$($x.Repo)/releases/latest" }
   }
   if ((Test-SafeUrl $state.updateUrl) -and (Get-KeyPath)) { $urls.installer = [string]$state.updateUrl }
-  if ($state.mode -eq 'max') { for ($i = 0; $i -lt $SpotxParts.Count; $i++) { $urls["spotx$i"] = "$SpotxMain/$($SpotxParts[$i].Path)" } }
+  if ($state.mode -eq 'max' -and -not $state.spotxBlocked) { for ($i = 0; $i -lt $SpotxParts.Count; $i++) { $urls["spotx$i"] = "$SpotxMain/$($SpotxParts[$i].Path)" } }
   $r = [pscustomobject]@{ Complete = $true; Cli = ''; Marketplace = ''; Build = 0; Version = ''; Spotx = '' }
   if (-not $urls.Count) { return $r }
   Add-Type -AssemblyName System.Net.Http
@@ -2576,7 +2624,7 @@ function Get-WantedUpdates($state, $online) {
   if ($online.Cli -and (Test-Newer $online.Cli (Get-SpxVersion)) -and -not (Test-Skipped 'cli' $online.Cli)) { $w += "cli:$($online.Cli)" }
   if ($online.Marketplace -and (Test-Newer $online.Marketplace (Get-MarketVersion)) -and -not (Test-Skipped 'marketplace' $online.Marketplace)) { $w += "marketplace:$($online.Marketplace)" }
   if ($online.Build -gt [int]$state.installerBuild -and -not (Test-Skipped 'installer' $online.Build)) { $w += "installer:$($online.Build)" }
-  if ($online.Spotx -and $online.Spotx -ne [string]$state.spotxId) { $w += "spotx:$($online.Spotx)" }
+  if (-not $state.spotxBlocked -and $online.Spotx -and $online.Spotx -ne [string]$state.spotxId) { $w += "spotx:$($online.Spotx)" }
   $w
 }
 

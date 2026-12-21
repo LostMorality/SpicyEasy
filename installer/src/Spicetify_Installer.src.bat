@@ -571,6 +571,7 @@ if defined V_LASTCHECK echo   Last checked        %V_LASTCHECK%
 if not defined V_LASTCHECK echo   Last checked        Not yet
 if defined V_STAGED echo   Ready to install    %G%%V_STAGED%%N%
 if defined V_STAGED echo                       installs the next time Spotify opens
+if defined V_SPOTXAV echo   SpotX               %Y%Blocked by your antivirus, so it stays as it is%N%
 echo.
 echo   You don't need to open this installer for updates. Open Spotify with
 echo   %C%Spotify ^(Ad-free^)%N%. It checks for updates every time and puts them in
