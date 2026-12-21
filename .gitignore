@@ -1,0 +1,4 @@
+work/
+__pycache__/
+installer/keys/
+installer/dist/

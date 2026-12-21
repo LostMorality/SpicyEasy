@@ -1,0 +1,69 @@
+CREDITS AND LICENCES
+
+Made by Pops
+  https://github.com/LostMorality/SpicyEasy
+  MIT License
+  Copyright (c) 2026 Pops
+
+This installer is free. It is not made or approved by Spotify, Spicetify,
+SpotX or anyone else named here. Spotify is a trademark of Spotify AB.
+
+
+PARTS THAT ARE INSIDE THIS INSTALLER
+
+adblockify, by rxri
+  https://github.com/rxri/spicetify-extensions
+  Adfree's way of blocking ads while Spotify runs is based on it.
+  MIT License, full text below.
+  Copyright (c) 2021-2023 CharlieS1103
+  Copyright (c) 2024 ririxi
+
+SpotX, by amd64fox and contributors
+  https://github.com/SpotX-Official/SpotX
+  Adfree's list of ad switches and its ad text patches come from it.
+  MIT License, full text below.
+  Copyright (c) 2021-2026 amd64fox
+
+
+PARTS THAT ARE DOWNLOADED FROM THEIR OWN MAKERS
+
+These are not inside this installer. It gets them from their official pages.
+
+Spicetify, by the Spicetify team
+  https://github.com/spicetify/cli
+  GNU Lesser General Public License 2.1
+
+Spicetify Marketplace, by the Spicetify team
+  https://github.com/spicetify/marketplace
+  MIT License
+
+SpotX (Max ad blocking only)
+  https://github.com/SpotX-Official/SpotX
+  MIT License
+
+Spotify, by Spotify AB
+  https://www.spotify.com
+  Spotify's own terms
+
+
+THE MIT LICENSE
+This is the licence of this installer and of the adblockify and SpotX parts,
+with the copyright lines shown above.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
