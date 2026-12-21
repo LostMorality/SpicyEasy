@@ -61,7 +61,7 @@ It only stops ads. You don't get Premium: downloads and very high audio quality 
 
 You only need the installer once. After you turn on ad blocking, open Spotify with the new **Spotify (Ad-free)** shortcut and the rest updates itself: the ad blocking, SpotX if you use Max, Spicetify, the Marketplace and the installer.
 
-Each time you open Spotify with it, the shortcut looks for updates. That usually takes about a second. If it finds one, it puts it in first, then Spotify opens. If Spotify itself has updated, it sets everything up again too. If Spotify is already open, updates wait for the next time, so your music isn't interrupted. If a new Spicetify doesn't work on your PC, the old one comes back by itself. The normal Spotify shortcut doesn't check for updates, so if Spotify is pinned to your taskbar, unpin it and pin **Spotify (Ad-free)** instead.
+Each time you open Spotify with it, the shortcut looks for updates. That usually takes about a second. If it finds one, it puts it in first, then Spotify opens. If Spotify itself has updated, it sets everything up again too. If Spotify is already open, updates wait for the next time, so your music isn't interrupted. If a new Spicetify doesn't work on your PC, the old one comes back by itself. The normal Spotify shortcut doesn't check for updates, so if Spotify is pinned to your taskbar, unpin it and pin **Spotify (Ad-free)** instead. If you pinned the shortcut to your taskbar with version 2.1.2 or older, unpin it and pin it again once, so it shares one icon with Spotify.
 
 Open the installer again when you want to change something or fix a problem.
 

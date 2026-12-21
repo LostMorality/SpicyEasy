@@ -701,6 +701,40 @@ for args, field, want in ((["autoupdate", "-Value", "off"], "autoUpdate", False)
     hold.stdin.write("\n"); hold.stdin.close(); hold.wait(); eng.wait(60)
     check(waiting and state()["latestSpicetify"] == "7.7.7" and state()[field] is want, f"{args[0]}: keeps what another run saved while it waited")
 
+# The Ad-free shortcuts carry the app ID that Spotify's window gets, so both share one taskbar icon.
+if os.name == "nt":
+    folder = os.path.join(work, "links")
+    for d in (os.path.join("Programs", "Music"), "Desktop"):
+        os.makedirs(os.path.join(folder, d))
+    start, desk, other = (os.path.join(folder, *n) for n in (("Programs", "Music", "Spotify (Ad-free).lnk"), ("Desktop", "Spotify (Ad-free).lnk"), ("Desktop", "Spotify.lnk")))
+    engine_src = open(os.path.join(root, "installer", "src", "engine.ps1"), encoding="utf-8-sig").read().replace("\r\n", "\n")
+    parts = [re.search(p, engine_src).group(0) for p in (r"(?m)^\$AppId = .*$", r"(?ms)^function Add-AppIdType \{$.*?^'@\n\}$", r"(?ms)^function Set-ShortcutId \{$.*?^\}$")]
+    parts[2], n = re.subn(r"\[Environment\]::GetFolderPath\(('\w+')\)", r"Join-Path $Folder \1", parts[2])
+    assert n == 2, "the engine changed, so the test can't use its own folders"
+    probe = os.path.join(work, "links-test.ps1")
+    open(probe, "w", encoding="utf-8").write("param($Folder)\n$ErrorActionPreference = 'Stop'\nfunction Write-Log($t) { \"LOG $t\" }\n" + "\n".join(parts) + """
+Set-ShortcutId
+$s = New-Object -ComObject Shell.Application
+foreach ($p in 'Programs\\Music', 'Desktop') { foreach ($i in $s.NameSpace((Join-Path $Folder $p)).Items()) { "$p|$($i.Name)|$($i.ExtendedProperty('System.AppUserModel.ID'))|$($i.GetLink.Arguments)" } }
+"none|$([SpicetifyInstaller.AppId]::SetWindows([int[]]@(-1), $AppId))"
+""")
+    links_test = lambda: subprocess.run([pwsh, *ps_args, "-File", probe, "-Folder", folder], env=env, capture_output=True, text=True)
+    make = "$s = New-Object -ComObject WScript.Shell; foreach ($p in $env:LINKS.Split('|')) { $l = $s.CreateShortcut($p); $l.TargetPath = \"$env:SystemRoot\\System32\\cmd.exe\"; $l.Arguments = 'engine launch'; $l.Save() }"
+    subprocess.run([pwsh, *ps_args, "-Command", make], env={**env, "LINKS": "|".join((start, desk, other))}, check=True)
+    before = open(other, "rb").read()
+    r = links_test()
+    out = r.stdout
+    print(out, r.stderr)
+    check(out.count("|SpicyEasy.Spotify|engine launch") == 2 and "LOG" not in out, "taskbar: both Ad-free shortcuts get the shared ID and still open the same thing")
+    check(open(other, "rb").read() == before, "taskbar: Spotify's own shortcut is left alone")
+    check("none|False" in out, "taskbar: no Spotify window, nothing marked")
+    os.remove(start)
+    stamp = os.stat(desk).st_mtime_ns
+    r = links_test()
+    if r.returncode:
+        print(r.stdout, r.stderr)
+    check(r.returncode == 0 and "Desktop|Spotify (Ad-free)|SpicyEasy.Spotify|" in r.stdout and "LOG" not in r.stdout and os.stat(desk).st_mtime_ns == stamp and not os.path.exists(start), "taskbar: done once, and a deleted shortcut stays deleted")
+
 httpd.shutdown()
 for k in ("SPX_RELEASE_API", "SPX_UPDATE_URL", "SPX_BUILD"):
     del env[k]

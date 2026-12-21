@@ -1514,6 +1514,7 @@ if ($wanted -eq 'adfree') {
     $lnk.Description = 'Opens Spotify and sets up ad blocking again after a Spotify update'
     try { $lnk.Save(); $made++; $count++ } catch { Write-Host " Couldn't make the shortcut $p`: $($_.Exception.Message)" }
   }
+  if ($made -and (Test-Path -LiteralPath $engine)) { & $ps -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $engine shortcuts }
   if ($paths.Count -and -not $made) { Write-Host ' Your antivirus may have blocked the "Spotify (Ad-free)" shortcut. Spotify still works; open it normally.' }
 } else {
   foreach ($p in $own) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; $count++ }

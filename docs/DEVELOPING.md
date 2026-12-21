@@ -36,6 +36,7 @@
 - The update check at opening sends all its requests at once and gives up after 6 seconds, so it usually takes under a second. If an answer is missing, Spotify opens anyway and a background PowerShell checks once more.
 - Spicetify's own GitHub check, which runs on every Spicetify command, is turned off (`check_spicetify_update = 0`); the engine handles updates instead.
 - Spotify's own shortcuts and autostart are left alone (antivirus such as Bitdefender treats rewriting them to run PowerShell as malware persistence). The installer adds a separate "Spotify (Ad-free)" shortcut to the Start menu and desktop instead. It runs the engine, which only does work when something changed; when nothing changed it adds about 0.4 s plus the update check on top of PowerShell's own start.
+- The Ad-free shortcut starts PowerShell, so on its own Windows would show Spotify's window as a second taskbar icon. The shortcuts carry the app ID `SpicyEasy.Spotify`, and at opening the engine gives Spotify's window the same one (`Join-TaskbarIcon`). Spotify's own ID can't be used: the Start menu then hides one of the two entries. Pins aren't changed, because the taskbar only reads them when they are made.
 
 ## Automatic updates
 

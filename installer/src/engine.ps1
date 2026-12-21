@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('launch', 'standard', 'max', 'off', 'status', 'prepare', 'check', 'update', 'background', 'autoupdate')]
+  [ValidateSet('launch', 'standard', 'max', 'off', 'status', 'prepare', 'check', 'update', 'background', 'autoupdate', 'shortcuts')]
   [string]$Action = 'launch',
   [switch]$NoStart,
   [switch]$Force,
@@ -21,6 +21,8 @@ $PrevDir = Join-Path $Base 'previous'
 $InstDir = Join-Path $Base 'installer'
 $SpotifyDir = Join-Path $env:APPDATA 'Spotify'
 $SpotifyExe = Join-Path $SpotifyDir 'Spotify.exe'
+$AppId = 'SpicyEasy.Spotify'
+$WindowSeconds = 20
 $AppsDir = Join-Path $SpotifyDir 'Apps'
 $Spa = Join-Path $AppsDir 'xpui.spa'
 $OrigDir = Join-Path $Base 'original'
@@ -715,6 +717,120 @@ function Start-Spotify([switch]$Minimized) {
   else { Start-Process -FilePath $SpotifyExe -WorkingDirectory $SpotifyDir }
 }
 
+# The Ad-free shortcut starts PowerShell, so on its own Windows gives Spotify's window a second taskbar icon.
+# The shortcuts and the window share an app ID of their own, which joins them. Spotify's own ID would hide one of the two Start menu entries.
+function Add-AppIdType {
+  if ('SpicetifyInstaller.AppId' -as [type]) { return }
+  Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace SpicetifyInstaller {
+  public static class AppId {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] public struct Key { public Guid Format; public uint Id; }
+    [StructLayout(LayoutKind.Sequential)] public struct Value { public ushort Type; public ushort A, B, C; public IntPtr Text; public IntPtr Rest; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPropertyStore {
+      void GetCount(out uint count);
+      void GetAt(uint index, out Key key);
+      void GetValue(ref Key key, out Value value);
+      void SetValue(ref Key key, ref Value value);
+      void Commit();
+    }
+    delegate bool Callback(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Callback c, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("ole32.dll")] static extern int PropVariantClear(ref Value value);
+    [DllImport("shell32.dll", PreserveSig = false)] static extern void SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, out IPropertyStore store);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHGetPropertyStoreFromParsingName(string path, IntPtr context, uint flags, ref Guid iid, out IPropertyStore store);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int what, uint flags, string path, IntPtr extra);
+
+    static bool Write(IPropertyStore store, string id) {
+      Key key = new Key();
+      key.Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+      key.Id = 5;
+      Value value;
+      store.GetValue(ref key, out value);
+      bool same = value.Type == 31 && Marshal.PtrToStringUni(value.Text) == id;
+      PropVariantClear(ref value);
+      if (same) return false;
+      value = new Value();
+      value.Type = 31;
+      value.Text = Marshal.StringToCoTaskMemUni(id);
+      try {
+        store.SetValue(ref key, ref value);
+        store.Commit();
+        return true;
+      } finally { PropVariantClear(ref value); }
+    }
+
+    public static void SetFile(string path, string id) {
+      Guid iid = typeof(IPropertyStore).GUID;
+      IPropertyStore store;
+      SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 2, ref iid, out store);
+      bool changed;
+      try { changed = Write(store, id); } finally { Marshal.ReleaseComObject(store); }
+      if (changed) SHChangeNotify(0x2000, 0x1005, path, IntPtr.Zero);
+    }
+
+    // True once a window the user can see has the ID.
+    public static bool SetWindows(int[] processes, string id) {
+      bool seen = false;
+      EnumWindows((h, l) => {
+        uint owner;
+        GetWindowThreadProcessId(h, out owner);
+        if (Array.IndexOf(processes, (int)owner) < 0) return true;
+        StringBuilder name = new StringBuilder(64);
+        GetClassName(h, name, name.Capacity);
+        if (!name.ToString().StartsWith("Chrome_WidgetWin")) return true;
+        try {
+          Guid iid = typeof(IPropertyStore).GUID;
+          IPropertyStore store;
+          SHGetPropertyStoreForWindow(h, ref iid, out store);
+          try { Write(store, id); } finally { Marshal.ReleaseComObject(store); }
+          if (IsWindowVisible(h)) seen = true;
+        } catch { }
+        return true;
+      }, IntPtr.Zero);
+      return seen;
+    }
+  }
+}
+'@
+}
+
+# Pins are left alone: the taskbar only reads them when they are made, and a changed one loses its picture.
+function Set-ShortcutId {
+  $found = @(
+    Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Programs')) -Filter 'Spotify (Ad-free).lnk' -Recurse -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('Desktop')) -Filter 'Spotify (Ad-free).lnk' -Recurse -Depth 1 -ErrorAction SilentlyContinue
+  )
+  foreach ($f in $found) {
+    try {
+      Add-AppIdType
+      [SpicetifyInstaller.AppId]::SetFile($f.FullName, $AppId)
+    } catch { Write-Log "Could not set the taskbar ID of $($f.FullName): $($_.Exception.Message)" }
+  }
+}
+
+function Join-TaskbarIcon {
+  if ($NoStart -or $Autostart -or $env:SPX_NO_WINDOW) { return }
+  try {
+    Set-ShortcutId
+    Add-AppIdType
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($wait.Elapsed.TotalSeconds -lt $WindowSeconds) {
+      $ids = @(Get-Process -Name Spotify -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+      if ($ids.Count) { if ([SpicetifyInstaller.AppId]::SetWindows([int[]]$ids, $AppId)) { return } }
+      elseif ($wait.Elapsed.TotalSeconds -gt 5) { return }
+      Start-Sleep -Milliseconds 100
+    }
+  } catch { Write-Log "Could not join Spotify's taskbar icons: $($_.Exception.Message)" }
+}
+
 function Show-Console {
   if ($Autostart -or $env:SPX_NO_WINDOW) { return }
   try { $Host.UI.RawUI.WindowTitle = 'Spotify - getting ready' } catch { }
@@ -1340,7 +1456,7 @@ function Watch-SpotifyUpdate($state) {
         else { Stop-Spotify; Update-Layer $fresh -Rebackup; Save-State $fresh }
       } catch { Write-Log ('ERROR: ' + $_.Exception.Message) }
       finally { $script:NoStart = $was }
-      if ($wasRunning -and -not (Test-SpotifyRunning)) { Start-Spotify }
+      if ($wasRunning -and -not (Test-SpotifyRunning)) { Start-Spotify; Join-TaskbarIcon }
     } finally { Exit-Lock }
     return
   }
@@ -1412,7 +1528,12 @@ try {
       $repaired = $false
       if ($blocked -or (Test-MaxOutdated $state) -or (Test-SpotxOutdated $state)) { $repaired = Update-Spotx $state }
       Start-Spotify
+      Join-TaskbarIcon
       if (-not $r.Done.Count -and -not $repaired) { exit 1 }
+      exit 0
+    }
+    'shortcuts' {
+      Set-ShortcutId
       exit 0
     }
     'launch' {
@@ -1482,6 +1603,7 @@ try {
       }
       Start-Spotify
       Start-Background $state -Now:($online -and -not $online.Complete)
+      Join-TaskbarIcon
       exit 0
     }
     default {
