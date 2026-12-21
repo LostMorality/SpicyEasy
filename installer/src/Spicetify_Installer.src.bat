@@ -231,12 +231,12 @@ if "%V_ADMODE%"=="off"      echo   Right now: Off
 if "%V_ADMODE%"=="standard" echo   Right now: %G%Standard%N%
 if "%V_ADMODE%"=="max"      echo   Right now: %G%Max%N%
 echo.
-echo   [1]  Standard  %C%(recommended)%N%
+echo   [1]  Standard  %C%(simplest)%N%
 echo        Adds the Adfree extension to Spicetify. It turns off Spotify's
 echo        ad system while Spotify runs and keeps its ad list up to date.
 echo        Spotify's program files are not changed.
 echo.
-echo   [2]  Max
+echo   [2]  Max  %C%(strongest)%N%
 echo        Also runs SpotX underneath Spicetify, so ads are blocked inside
 echo        Spotify's program code too. Patches itself again after Spotify
 echo        updates. %Y%The Spicetify and SpotX teams don't support using both.%N%
@@ -266,7 +266,7 @@ echo     on/off switches.
 echo   - Open Spotify from the %C%Spotify (Ad-free)%N% shortcut. After a Spotify
 echo     update it turns ad blocking back on by itself.
 echo   - Got Spotify pinned to your taskbar? Unpin it and pin %C%Spotify (Ad-free)%N%
-echo     instead. The normal pin doesn't check for updates.
+echo     instead. The normal pin skips the update check.
 echo   - If an ad still slips through, restart Spotify once.
 goto back
 
@@ -322,7 +322,7 @@ echo   - Open Spotify from the new %C%Spotify (Ad-free)%N% shortcut on your
 echo     desktop or Start menu. After a Spotify update it patches Spotify
 echo     again before it opens, so that first start takes about a minute.
 echo   - Got Spotify pinned to your taskbar? Unpin it and pin %C%Spotify (Ad-free)%N%
-echo     instead. The normal pin doesn't check for updates.
+echo     instead. The normal pin skips the update check.
 echo   - Something broke? Come back, press 2, then 1 to use Standard instead.
 goto back
 
@@ -573,15 +573,15 @@ if defined V_STAGED echo   Ready to install    %G%%V_STAGED%%N%
 if defined V_STAGED echo                       installs the next time Spotify opens
 echo.
 echo   You don't need to open this installer for updates. Open Spotify with
-echo   %C%Spotify ^(Ad-free^)%N% and these keep themselves up to date:
-echo    - Spicetify and Marketplace: checked twice a day, installed the next
-echo      time Spotify opens, and the old version comes back if one breaks.
+echo   %C%Spotify ^(Ad-free^)%N%. It checks for updates every time and puts them in
+echo   before Spotify opens:
+echo    - Spicetify and Marketplace. The old version comes back if a new one
+echo      breaks.
 echo    - When Spotify updates itself, your theme and ad blocking are set up
 echo      again straight away.
 echo    - Adfree refreshes its list of ad switches inside Spotify every 12 hours.
-echo    - SpotX ^(Max only^): checked twice a day, and a newer one goes into
-echo      Spotify the next time it opens.
-if defined SPX_UPDATE_URL echo    - This installer and Adfree itself: from its own GitHub page, twice a day.
+echo    - SpotX ^(Max only^).
+if defined SPX_UPDATE_URL echo    - This installer and Adfree itself, from its own GitHub page.
 echo.
 echo   [1]  Check and update now %C%^(Spotify closes if there is something to install^)%N%
 if "%V_AUTOUPD%"=="0" (echo   [2]  Turn automatic updates on) else (echo   [2]  Turn automatic updates off)

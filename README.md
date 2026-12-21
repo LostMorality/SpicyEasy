@@ -50,8 +50,10 @@ Windows may say it protected your PC, because the file isn't code-signed and few
 | | Standard | Max |
 |---|---|---|
 | How it works | An extension called Adfree switches off Spotify's ad system while Spotify runs. | Adfree, plus [SpotX](https://github.com/SpotX-Official/SpotX), which changes Spotify's own files. |
-| Pick it when | You want the simple one. Start here. | Standard still lets ads through. |
+| Pick it when | You want the simplest setup, or Max can't run on your PC. | You want the strongest ad blocking. |
 | Good to know | Spotify's program files stay as they are. | The Spicetify and SpotX teams don't support using both, and an antivirus is more likely to complain. |
+
+Both are fine to use, and you can switch between them at any time.
 
 It only stops ads. You don't get Premium: downloads and very high audio quality still need a paid plan. Blocking ads is against Spotify's terms, so use it at your own risk.
 
@@ -59,7 +61,7 @@ It only stops ads. You don't get Premium: downloads and very high audio quality 
 
 You only need the installer once. After you turn on ad blocking, open Spotify with the new **Spotify (Ad-free)** shortcut and the rest updates itself: the ad blocking, SpotX if you use Max, Spicetify, the Marketplace and the installer.
 
-The shortcut looks for updates twice a day in the background and puts them in the next time you open Spotify. If Spotify itself has updated, it sets everything up again first. If a new Spicetify doesn't work on your PC, the old one comes back by itself. The normal Spotify shortcut doesn't check for updates, so if Spotify is pinned to your taskbar, unpin it and pin **Spotify (Ad-free)** instead.
+Each time you open Spotify with it, the shortcut looks for updates. That usually takes about a second. If it finds one, it puts it in first, then Spotify opens. If Spotify itself has updated, it sets everything up again too. If Spotify is already open, updates wait for the next time, so your music isn't interrupted. If a new Spicetify doesn't work on your PC, the old one comes back by itself. The normal Spotify shortcut doesn't check for updates, so if Spotify is pinned to your taskbar, unpin it and pin **Spotify (Ad-free)** instead.
 
 Open the installer again when you want to change something or fix a problem.
 

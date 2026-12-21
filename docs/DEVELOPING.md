@@ -33,17 +33,20 @@
 
 - The helper scripts are unpacked only when the installer file changes, not on every start.
 - The menu reads a cached status. The status script no longer scans every shortcut or asks GitHub.
-- Update checks run in a background PowerShell, at most twice a day.
+- The update check at opening sends all its requests at once and gives up after 6 seconds, so it usually takes under a second. If an answer is missing, Spotify opens anyway and a background PowerShell checks once more.
 - Spicetify's own GitHub check, which runs on every Spicetify command, is turned off (`check_spicetify_update = 0`); the engine handles updates instead.
-- Spotify's own shortcuts and autostart are left alone (antivirus such as Bitdefender treats rewriting them to run PowerShell as malware persistence). The installer adds a separate "Spotify (Ad-free)" shortcut to the Start menu and desktop instead. It runs the engine, which only does work when something changed; when nothing changed it adds about 0.4 s on top of PowerShell's own start.
+- Spotify's own shortcuts and autostart are left alone (antivirus such as Bitdefender treats rewriting them to run PowerShell as malware persistence). The installer adds a separate "Spotify (Ad-free)" shortcut to the Start menu and desktop instead. It runs the engine, which only does work when something changed; when nothing changed it adds about 0.4 s plus the update check on top of PowerShell's own start.
 
 ## Automatic updates
 
-- Spicetify and Marketplace: the engine checks GitHub releases at most every 12 hours, downloads and checks the file (size and SHA-256 from GitHub), and installs it the next time Spotify opens. If the new Spicetify does not start or apply fails, the previous version is put back and that version is skipped.
+- Every opening through the Ad-free shortcut asks for the newest versions (`Get-OnlineVersions`). Anything new is downloaded and installed before Spotify opens. There is no scheduled task.
+- If Spotify is already running, nothing is checked or installed at that moment, unless it only sits in the tray and plays nothing (`Test-SpotifyIdle`). Then it is closed, updated and opened again. This is the usual case when Spotify starts with Windows.
+- An update that fails to go in is set aside for 6 hours (`heldUpdates`), so a broken one doesn't slow down every opening. Anything newer still goes in at once.
+- Spicetify and Marketplace: the engine downloads the release from GitHub and checks its size and SHA-256. If the new Spicetify does not start or apply fails, the previous version is put back and that version is skipped.
 - Spotify's own updates: when Spotify has an update waiting, the launcher starts a hidden watcher that re-applies Spicetify and ad blocking as soon as the new Spotify is in place.
 - Opening at login: Fix menu [8] turns Spotify's own "open when my PC starts" setting on or off. Nothing else is added to startup. If Spotify updated itself before you signed in, open Spotify (Ad-free) once and it re-applies ad blocking (or block Spotify updates with Fix [6]).
 - Adfree's experiment list: refreshed inside Spotify every 12 hours from SpotX.
-- SpotX (Max): the same check fingerprints SpotX's `run.ps1` and `patches.json`. When they differ from the ones that patched Spotify, SpotX runs again the next time Spotify opens. If the download fails, nothing is touched. If patching fails, Spotify gets Adfree with Standard's patches until the next check tries again.
+- SpotX (Max): the check fingerprints SpotX's `run.ps1` and `patches.json`. When they differ from the ones that patched Spotify, SpotX runs again before Spotify opens. If the download fails, nothing is touched. If patching fails, Spotify gets Adfree with Standard's patches until a later opening tries again.
 - The installer and Adfree itself: only when the installer is built with an update link (below). Updates must be signed with the key of whoever built it.
 - The `[U]` menu shows all of this, checks now, and turns automatic updates on or off.
 

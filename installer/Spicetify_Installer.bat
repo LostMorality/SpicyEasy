@@ -231,12 +231,12 @@ if "%V_ADMODE%"=="off"      echo   Right now: Off
 if "%V_ADMODE%"=="standard" echo   Right now: %G%Standard%N%
 if "%V_ADMODE%"=="max"      echo   Right now: %G%Max%N%
 echo.
-echo   [1]  Standard  %C%(recommended)%N%
+echo   [1]  Standard  %C%(simplest)%N%
 echo        Adds the Adfree extension to Spicetify. It turns off Spotify's
 echo        ad system while Spotify runs and keeps its ad list up to date.
 echo        Spotify's program files are not changed.
 echo.
-echo   [2]  Max
+echo   [2]  Max  %C%(strongest)%N%
 echo        Also runs SpotX underneath Spicetify, so ads are blocked inside
 echo        Spotify's program code too. Patches itself again after Spotify
 echo        updates. %Y%The Spicetify and SpotX teams don't support using both.%N%
@@ -266,7 +266,7 @@ echo     on/off switches.
 echo   - Open Spotify from the %C%Spotify (Ad-free)%N% shortcut. After a Spotify
 echo     update it turns ad blocking back on by itself.
 echo   - Got Spotify pinned to your taskbar? Unpin it and pin %C%Spotify (Ad-free)%N%
-echo     instead. The normal pin doesn't check for updates.
+echo     instead. The normal pin skips the update check.
 echo   - If an ad still slips through, restart Spotify once.
 goto back
 
@@ -322,7 +322,7 @@ echo   - Open Spotify from the new %C%Spotify (Ad-free)%N% shortcut on your
 echo     desktop or Start menu. After a Spotify update it patches Spotify
 echo     again before it opens, so that first start takes about a minute.
 echo   - Got Spotify pinned to your taskbar? Unpin it and pin %C%Spotify (Ad-free)%N%
-echo     instead. The normal pin doesn't check for updates.
+echo     instead. The normal pin skips the update check.
 echo   - Something broke? Come back, press 2, then 1 to use Standard instead.
 goto back
 
@@ -573,15 +573,15 @@ if defined V_STAGED echo   Ready to install    %G%%V_STAGED%%N%
 if defined V_STAGED echo                       installs the next time Spotify opens
 echo.
 echo   You don't need to open this installer for updates. Open Spotify with
-echo   %C%Spotify ^(Ad-free^)%N% and these keep themselves up to date:
-echo    - Spicetify and Marketplace: checked twice a day, installed the next
-echo      time Spotify opens, and the old version comes back if one breaks.
+echo   %C%Spotify ^(Ad-free^)%N%. It checks for updates every time and puts them in
+echo   before Spotify opens:
+echo    - Spicetify and Marketplace. The old version comes back if a new one
+echo      breaks.
 echo    - When Spotify updates itself, your theme and ad blocking are set up
 echo      again straight away.
 echo    - Adfree refreshes its list of ad switches inside Spotify every 12 hours.
-echo    - SpotX ^(Max only^): checked twice a day, and a newer one goes into
-echo      Spotify the next time it opens.
-if defined SPX_UPDATE_URL echo    - This installer and Adfree itself: from its own GitHub page, twice a day.
+echo    - SpotX ^(Max only^).
+if defined SPX_UPDATE_URL echo    - This installer and Adfree itself, from its own GitHub page.
 echo.
 echo   [1]  Check and update now %C%^(Spotify closes if there is something to install^)%N%
 if "%V_AUTOUPD%"=="0" (echo   [2]  Turn automatic updates on) else (echo   [2]  Turn automatic updates off)
@@ -1535,6 +1535,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# Older Windows 10 builds don't offer TLS 1.2 by default, and GitHub needs it. 0 means Windows picks.
+if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 }
 
 $Base = Join-Path $env:LOCALAPPDATA 'SpicetifyInstaller'
 $StatePath = Join-Path $Base 'state.json'
@@ -1560,6 +1562,8 @@ $EngineFiles = @('engine.ps1', 'adfree.js', 'adfree-patch.ini', 'update-key.xml'
 $PatchFiles = @('xpui.js', 'xpui-modules.js', 'xpui-snapshot.js')
 $PatchKey = '^\s*[\w\-~\.]+_(?:find|repl|repl_all)_90\d\s*='
 $CheckHours = 12
+$OpenCheckSeconds = 6
+$RetryHours = 6
 $WatchMinutes = 10
 $UserAgent = 'SpicetifyInstaller'
 $SpotxSources = @(
@@ -1567,6 +1571,7 @@ $SpotxSources = @(
   @{ Url = 'https://spotx-official.github.io/SpotX/run.ps1'; Mirror = $true }
 )
 $SpotxMain = 'https://raw.githubusercontent.com/SpotX-Official/SpotX/main'
+$SpotxParts = @(@{ Path = 'run.ps1'; Look = 'SpotX' }, @{ Path = 'patches/patches.json'; Look = '^\s*\{' })
 $Quiet = $Action -in 'background', 'check'
 $script:Mutex = $null
 $script:SpotxTemp = ''
@@ -1606,7 +1611,7 @@ function Read-State {
   $s = [ordered]@{
     mode = 'off'; blockUpdates = $false; defender = $false; spotifyVersion = ''; spotxCommit = ''; spotxId = ''; latestSpotx = ''
     autoUpdate = $true; lastCheck = ''; updateUrl = ''; installerBuild = 0; pendingApply = $false
-    skip = ''; latestSpicetify = ''; latestMarketplace = ''; latestInstaller = ''; latestInstallerBuild = 0
+    skip = ''; heldUpdates = ''; latestSpicetify = ''; latestMarketplace = ''; latestInstaller = ''; latestInstallerBuild = 0
   }
   if (Test-Path -LiteralPath $StatePath) {
     try {
@@ -1648,6 +1653,54 @@ function Get-SpotifyVersion {
 function Test-Applied { (Test-Path -LiteralPath (Join-Path $AppsDir 'xpui')) -and -not (Test-Path -LiteralPath $Spa) }
 
 function Test-SpotifyRunning { [bool](Get-Process -Name Spotify -ErrorAction SilentlyContinue) }
+
+# True when Spotify only sits in the tray and plays nothing, so it can be restarted without anyone noticing. Its window is titled after the song while music plays.
+function Test-SpotifyIdle {
+  try {
+    $ids = [int[]]@(Get-Process -Name Spotify -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    if (-not $ids.Count) { return $false }
+    if (-not ('SpicetifyInstaller.SpotifyWindows' -as [type])) {
+      Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace SpicetifyInstaller {
+  public static class SpotifyWindows {
+    delegate bool Callback(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Callback c, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    public static string[] List(int[] ids) {
+      var found = new List<string>();
+      EnumWindows((h, l) => {
+        uint id;
+        GetWindowThreadProcessId(h, out id);
+        if (Array.IndexOf(ids, (int)id) < 0) return true;
+        var name = new StringBuilder(256);
+        var title = new StringBuilder(512);
+        GetClassName(h, name, 256);
+        GetWindowText(h, title, 512);
+        if (name.ToString().StartsWith("Chrome_WidgetWin") && title.Length > 0) found.Add((IsWindowVisible(h) ? "1" : "0") + title);
+        return true;
+      }, IntPtr.Zero);
+      return found.ToArray();
+    }
+  }
+}
+'@
+    }
+    $windows = @([SpicetifyInstaller.SpotifyWindows]::List($ids))
+    $windows.Count -gt 0 -and -not @($windows | Where-Object { $_ -notmatch '^0Spotify( Free| Premium)?$' }).Count
+  } catch {
+    Write-Log "Could not tell if Spotify is idle: $($_.Exception.Message)"
+    $false
+  }
+}
+
+function Test-SpotifyBusy { (Test-SpotifyRunning) -and -not (Test-SpotifyIdle) }
 
 function Test-SpotifyUpdatePending {
   if (-not (Test-Path -LiteralPath $SpotifyUpdateDir -PathType Container)) { return $false }
@@ -1868,28 +1921,36 @@ function Get-SpotxScript {
   throw 'SpotX could not be downloaded from GitHub or its mirror.'
 }
 
+function Get-SpotxPartId([byte[]]$bytes, $look) {
+  if ([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) -notmatch $look) { throw 'unexpected SpotX file' }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { [BitConverter]::ToString($sha.ComputeHash($bytes), 0, 8) -replace '-', '' } finally { $sha.Dispose() }
+}
+
 # Fingerprint of the two files that decide what SpotX does. Pass the run.ps1 that is about to run to use that one. Read as plain files, so GitHub's API limit doesn't matter.
 function Get-SpotxId($script) {
-  $sha = [Security.Cryptography.SHA256]::Create()
   try {
-    $ids = foreach ($part in @{ Path = 'run.ps1'; Look = 'SpotX' }, @{ Path = 'patches/patches.json'; Look = '^\s*\{' }) {
+    $ids = foreach ($part in $SpotxParts) {
       if ($script -and $part.Path -eq 'run.ps1') {
         $bytes = [IO.File]::ReadAllBytes($script)
       } else {
         $resp = Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -UserAgent $UserAgent -Uri "$SpotxMain/$($part.Path)"
         $bytes = $resp.RawContentStream.ToArray()
       }
-      if ([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) -notmatch $part.Look) { throw "unexpected $($part.Path)" }
-      [BitConverter]::ToString($sha.ComputeHash($bytes), 0, 8) -replace '-', ''
+      Get-SpotxPartId $bytes $part.Look
     }
     $ids -join '-'
   } catch {
     Write-Log "SpotX version check failed: $($_.Exception.Message)"
     ''
-  } finally { $sha.Dispose() }
+  }
 }
 
-function Test-SpotxOutdated($state) { $state.mode -eq 'max' -and $state.latestSpotx -and $state.latestSpotx -ne [string]$state.spotxId }
+function Test-SpotxOutdated($state) {
+  if ($state.mode -ne 'max' -or -not $state.latestSpotx -or $state.latestSpotx -eq [string]$state.spotxId) { return $false }
+  # "Check and update now" always tries again.
+  $Action -eq 'update' -or -not (Get-Holds $state).Contains("spotx:$($state.latestSpotx)")
+}
 
 function Invoke-SpotX($state, $s, [switch]$Unattended) {
   try {
@@ -2077,6 +2138,11 @@ function Update-Layer($state, [switch]$Rebackup, [switch]$WithPatches) {
 }
 
 function Test-MaxOutdated($state) { $state.mode -eq 'max' -and (Get-SpotifyVersion) -ne [string]$state.spotifyVersion }
+
+# Ad blocking or Spicetify is missing from Spotify, so it can't wait for the next opening.
+function Test-MustRepair($state) {
+  (Test-Path -LiteralPath $SpxExe) -and $state.mode -in 'standard', 'max' -and ((Get-SpotifyVersion) -ne [string]$state.spotifyVersion -or (Test-MaxBlocked $state) -or -not (Test-Applied))
+}
 
 function Get-LaunchFlags {
   if (-not (Test-Path -LiteralPath $SpxIni)) { return @() }
@@ -2379,7 +2445,8 @@ function Write-LatestCache($state) {
   try { Write-Atomic (Join-Path $CacheDir 'latest.cmd') $sb.ToString() } catch { }
 }
 
-function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
+# -Only looks at just the named parts, for when the rest is known to be current or not answering.
+function Invoke-Check($state, [switch]$Now, [switch]$StageAlways, [string[]]$Only) {
   if (-not $Now -and $state.lastCheck) {
     try {
       $last = [datetime]::Parse([string]$state.lastCheck, [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
@@ -2389,7 +2456,7 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
   $script:State = $state
   $stage = $StageAlways -or $state.autoUpdate
   $found = [ordered]@{}
-  if (Test-Path -LiteralPath $SpxExe) {
+  if ((-not $Only -or 'cli' -in $Only) -and (Test-Path -LiteralPath $SpxExe)) {
     try {
       $rel = Get-LatestRelease 'spicetify/cli'
       if ($rel) {
@@ -2401,7 +2468,7 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
       }
     } catch { Say "Spicetify update check failed: $($_.Exception.Message)" 'Yellow' }
   }
-  if (Test-Path -LiteralPath $MarketDir) {
+  if ((-not $Only -or 'marketplace' -in $Only) -and (Test-Path -LiteralPath $MarketDir)) {
     try {
       $rel = Get-LatestRelease 'spicetify/marketplace'
       if ($rel) {
@@ -2414,7 +2481,7 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
     } catch { Say "Marketplace update check failed: $($_.Exception.Message)" 'Yellow' }
   }
   try {
-    $m = Get-Manifest $state
+    $m = if (-not $Only -or 'installer' -in $Only) { Get-Manifest $state }
     if ($m) {
       $found.latestInstaller = [string]$m.version -replace '[^\w.\-]', ''
       $found.latestInstallerBuild = [int]$m.build
@@ -2424,7 +2491,7 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
       }
     }
   } catch { Say "Installer update check failed: $($_.Exception.Message)" 'Yellow' }
-  if ($stage -and $state.mode -eq 'max') {
+  if ($stage -and $state.mode -eq 'max' -and (-not $Only -or 'spotx' -in $Only)) {
     $id = Get-SpotxId
     if ($id) { $found.latestSpotx = $id }
   }
@@ -2432,11 +2499,112 @@ function Invoke-Check($state, [switch]$Now, [switch]$StageAlways) {
     try {
       $fresh = Read-State
       foreach ($k in $found.Keys) { $fresh[$k] = $found[$k] }
-      $fresh.lastCheck = (Get-Date).ToUniversalTime().ToString('o')
+      if (-not $Only) { $fresh.lastCheck = (Get-Date).ToUniversalTime().ToString('o') }
       Save-State $fresh
       foreach ($k in @($fresh.Keys)) { $state[$k] = $fresh[$k] }
     } finally { Exit-Lock }
   }
+}
+
+# Asks for all the latest versions at once, so opening Spotify waits about as long as the slowest answer and never longer than $OpenCheckSeconds.
+function Get-OnlineVersions($state) {
+  $urls = [ordered]@{}
+  foreach ($x in @{ Key = 'cli'; Repo = 'spicetify/cli'; Path = $SpxExe }, @{ Key = 'marketplace'; Repo = 'spicetify/marketplace'; Path = $MarketDir }) {
+    if (-not (Test-Path -LiteralPath $x.Path)) { continue }
+    if ($env:SPX_RELEASE_API) { $urls[$x.Key] = "$env:SPX_RELEASE_API/$($x.Repo -replace '/', '-').json" } else { $urls[$x.Key] = "https://github.com/$($x.Repo)/releases/latest" }
+  }
+  if ((Test-SafeUrl $state.updateUrl) -and (Get-KeyPath)) { $urls.installer = [string]$state.updateUrl }
+  if ($state.mode -eq 'max') { for ($i = 0; $i -lt $SpotxParts.Count; $i++) { $urls["spotx$i"] = "$SpotxMain/$($SpotxParts[$i].Path)" } }
+  $r = [pscustomobject]@{ Complete = $true; Cli = ''; Marketplace = ''; Build = 0; Version = ''; Spotx = '' }
+  if (-not $urls.Count) { return $r }
+  Add-Type -AssemblyName System.Net.Http
+  [Net.ServicePointManager]::DefaultConnectionLimit = 10
+  $follow = New-Object Net.Http.HttpClient
+  $handler = New-Object Net.Http.HttpClientHandler
+  $handler.AllowAutoRedirect = $false
+  $stay = New-Object Net.Http.HttpClient $handler
+  try {
+    $tasks = [ordered]@{}
+    foreach ($c in $follow, $stay) {
+      $c.Timeout = [TimeSpan]::FromSeconds($OpenCheckSeconds)
+      [void]$c.DefaultRequestHeaders.TryAddWithoutValidation('User-Agent', $UserAgent)
+    }
+    foreach ($k in $urls.Keys) {
+      $c = if ($k -in 'cli', 'marketplace') { $stay } else { $follow }
+      $tasks[$k] = $c.GetAsync([string]$urls[$k])
+    }
+    try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($tasks.Values), $OpenCheckSeconds * 1000) } catch { }
+    $ids = @()
+    foreach ($k in $tasks.Keys) {
+      try {
+        $task = $tasks[$k]
+        if ($task.Status -ne 'RanToCompletion') { throw 'no answer' }
+        $resp = $task.Result
+        if ($k -in 'cli', 'marketplace') {
+          if ($env:SPX_RELEASE_API) { $tag = [string]($resp.Content.ReadAsStringAsync().Result | ConvertFrom-Json).tag_name }
+          else { $tag = [regex]::Match([string]$resp.Headers.Location, '/releases/tag/([^/?#]+)$').Groups[1].Value }
+          if ($tag -notmatch '^v?(\d[\w.\-]*)$') { throw "unexpected answer ($([int]$resp.StatusCode))" }
+          if ($k -eq 'cli') { $r.Cli = $matches[1] } else { $r.Marketplace = $matches[1] }
+          continue
+        }
+        if (-not $resp.IsSuccessStatusCode) { throw "answer $([int]$resp.StatusCode)" }
+        $bytes = $resp.Content.ReadAsByteArrayAsync().Result
+        if ($k -eq 'installer') {
+          $m = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json
+          if (-not ($m.build -as [int])) { throw 'unexpected answer' }
+          $r.Build = [int]$m.build
+          $r.Version = [string]$m.version -replace '[^\w.\-]', ''
+        } else {
+          $ids += Get-SpotxPartId $bytes $SpotxParts[[int]$k.Substring(5)].Look
+        }
+      } catch {
+        $r.Complete = $false
+        Write-Log "Quick update check, $($k): $($_.Exception.Message)"
+      }
+    }
+    if ($ids.Count -eq $SpotxParts.Count) { $r.Spotx = $ids -join '-' }
+  } finally {
+    $follow.Dispose()
+    $stay.Dispose()
+  }
+  $r
+}
+
+function Get-WantedUpdates($state, $online) {
+  $script:State = $state
+  $w = @()
+  if ($online.Cli -and (Test-Newer $online.Cli (Get-SpxVersion)) -and -not (Test-Skipped 'cli' $online.Cli)) { $w += "cli:$($online.Cli)" }
+  if ($online.Marketplace -and (Test-Newer $online.Marketplace (Get-MarketVersion)) -and -not (Test-Skipped 'marketplace' $online.Marketplace)) { $w += "marketplace:$($online.Marketplace)" }
+  if ($online.Build -gt [int]$state.installerBuild -and -not (Test-Skipped 'installer' $online.Build)) { $w += "installer:$($online.Build)" }
+  if ($online.Spotx -and $online.Spotx -ne [string]$state.spotxId) { $w += "spotx:$($online.Spotx)" }
+  $w
+}
+
+function Get-UnixTime { [long]([DateTime]::UtcNow - [DateTime]'1970-01-01').TotalSeconds }
+
+# An update that didn't go in is left alone for a few hours, so a broken one can't slow down every opening of Spotify. Saved as "name:version@time|...".
+function Get-Holds($state) {
+  $holds = [ordered]@{}
+  foreach ($item in [string]$state.heldUpdates -split '\|') {
+    if ($item -match '^(.+)@(\d{1,12})$' -and [Math]::Abs((Get-UnixTime) - [long]$matches[2]) -lt $RetryHours * 3600) { $holds[$matches[1]] = $matches[2] }
+  }
+  $holds
+}
+
+function Save-OpenCheck($state, $online, [string[]]$Failed) {
+  if (-not (Enter-Lock 5)) { return }
+  try {
+    $fresh = Read-State
+    if ($online.Cli) { $fresh.latestSpicetify = $online.Cli }
+    if ($online.Marketplace) { $fresh.latestMarketplace = $online.Marketplace }
+    if ($online.Build) { $fresh.latestInstallerBuild = $online.Build; $fresh.latestInstaller = $online.Version }
+    if ($online.Complete) { $fresh.lastCheck = (Get-Date).ToUniversalTime().ToString('o') }
+    $holds = Get-Holds $fresh
+    foreach ($item in $Failed) { if ($item) { $holds[$item] = Get-UnixTime } }
+    $fresh.heldUpdates = @($holds.Keys | ForEach-Object { "$_@$($holds[$_])" }) -join '|'
+    Save-State $fresh
+    foreach ($k in @($fresh.Keys)) { $state[$k] = $fresh[$k] }
+  } catch { Write-Log "Could not save the update check: $($_.Exception.Message)" } finally { Exit-Lock }
 }
 
 function Restore-Previous($name) {
@@ -2593,16 +2761,19 @@ function Invoke-StagedUpdates($state) {
   $r
 }
 
-function Start-Background($state) {
+function Start-Background($state, [switch]$Now) {
   if ($env:SPX_NO_BACKGROUND) { return }
   $due = $true
   if ($state.lastCheck) {
     try { $due = ((Get-Date).ToUniversalTime() - [datetime]::Parse([string]$state.lastCheck, [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()).TotalHours -ge $CheckHours } catch { }
   }
   $watch = (Test-Path -LiteralPath $SpxExe) -and (Test-SpotifyUpdatePending)
-  if (-not ($watch -or $due)) { return }
+  $mark = Join-Path $Base 'shortcuts.txt'
+  $links = (Test-Path -LiteralPath $mark) -and ((Get-Date) - (Get-Item -LiteralPath $mark).LastWriteTime).TotalHours -ge $CheckHours
+  if (-not ($watch -or $due -or $links -or $Now)) { return }
   $a = @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'RemoteSigned', '-File', ('"' + $PSCommandPath + '"'), 'background')
   if ($watch) { $a += @('-Value', 'watch') } else { $a += @('-Value', 'links') }
+  if ($Now) { $a += '-Force' }
   try { Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $a -WindowStyle Hidden } catch { Write-Log "Could not start the background check: $($_.Exception.Message)" }
 }
 
@@ -2689,7 +2860,7 @@ try {
       exit 0
     }
     'background' {
-      Invoke-Check $state
+      Invoke-Check $state -Now:$Force
       if ($Value -eq 'watch') {
         Watch-SpotifyUpdate $state
         Repair-Shortcuts
@@ -2721,15 +2892,32 @@ try {
     }
     'launch' {
       if ($Autostart -and (Test-SpotifyRunning)) { exit 0 }
-      $ver = Get-SpotifyVersion
       $hasSpx = Test-Path -LiteralPath $SpxExe
+      $busy = Test-SpotifyBusy
+      $online = $null
+      $wanted = @()
+      if ($hasSpx -and $state.autoUpdate -and -not $busy -and -not $Autostart -and -not $env:SPX_NO_OPEN_CHECK) {
+        try {
+          $online = Get-OnlineVersions $state
+          $holds = Get-Holds $state
+          $wanted = @(Get-WantedUpdates $state $online | Where-Object { -not $holds.Contains($_) })
+          if ($wanted.Count) {
+            Show-Console
+            Say 'Found an update. Spotify opens as soon as it is in.' 'Cyan'
+            Invoke-Check $state -Now -Only @($wanted | ForEach-Object { ($_ -split ':')[0] })
+          } else {
+            Save-OpenCheck $state $online
+          }
+        } catch { Write-Log "Update check at opening failed: $($_.Exception.Message)" }
+      }
+      $ver = Get-SpotifyVersion
       $changed = $ver -ne [string]$state.spotifyVersion
       $need = $Force -or @(Get-Staged).Count -gt 0 -or $state.pendingApply -or ($hasSpx -and ($changed -or -not (Test-Applied)))
       if ($hasSpx -and ((Test-MaxBlocked $state) -or (Test-SpotxOutdated $state))) { $need = $true }
       if (-not $need -and $hasSpx -and $state.mode -ne 'off' -and -not (Test-ExtensionCurrent)) { $need = $true }
-      if ($need -and (Test-SpotifyRunning)) {
-        $need = $hasSpx -and $state.mode -in 'standard', 'max' -and ($changed -or (Test-MaxBlocked $state) -or -not (Test-Applied))
-      }
+      # Music may have started while the check ran.
+      $busy = Test-SpotifyBusy
+      if ($need -and $busy) { $need = Test-MustRepair $state }
       if ($need) {
         Show-Console
         Say 'Getting Spotify ready. This only happens after an update.' 'Cyan'
@@ -2737,18 +2925,24 @@ try {
           try {
             $state = Read-State
             $script:State = $state
-            if ($state.mode -ne 'off' -and -not (Test-ExtensionCurrent)) { $state.pendingApply = $true }
-            if (@(Get-Staged).Count) { $null = Invoke-StagedUpdates $state }
-            $ver = Get-SpotifyVersion
-            $changed = $ver -ne [string]$state.spotifyVersion
-            if ($hasSpx -and (Test-Path -LiteralPath $SpotifyExe)) {
-              if ($state.mode -eq 'max' -and ($Force -or $changed -or (Test-MaxBlocked $state) -or -not (Test-Applied) -or (Test-SpotxOutdated $state))) {
-                $null = Update-Spotx $state
-              } elseif ($state.mode -eq 'standard' -and ($Force -or $changed -or -not (Test-Applied))) {
-                Set-ModeClosed $state 'standard'
-              } elseif ($changed -or $state.pendingApply -or -not (Test-Applied)) {
-                Update-Layer $state -Rebackup:($changed -or -not (Test-Applied))
-                Save-State $state
+            $busy = Test-SpotifyBusy
+            if ($busy -and -not (Test-MustRepair $state)) {
+              Say 'Spotify is in use, so the update waits for the next time you open it.' 'Yellow'
+            } else {
+              Stop-Spotify
+              if ($state.mode -ne 'off' -and -not (Test-ExtensionCurrent)) { $state.pendingApply = $true }
+              if (@(Get-Staged).Count) { $null = Invoke-StagedUpdates $state }
+              $ver = Get-SpotifyVersion
+              $changed = $ver -ne [string]$state.spotifyVersion
+              if ($hasSpx -and (Test-Path -LiteralPath $SpotifyExe)) {
+                if ($state.mode -eq 'max' -and ($Force -or $changed -or (Test-MaxBlocked $state) -or -not (Test-Applied) -or (Test-SpotxOutdated $state))) {
+                  $null = Update-Spotx $state
+                } elseif ($state.mode -eq 'standard' -and ($Force -or $changed -or -not (Test-Applied))) {
+                  Set-ModeClosed $state 'standard'
+                } elseif ($changed -or $state.pendingApply -or -not (Test-Applied)) {
+                  Update-Layer $state -Rebackup:($changed -or -not (Test-Applied))
+                  Save-State $state
+                }
               }
             }
           } catch {
@@ -2758,8 +2952,11 @@ try {
           Say 'Another setup is still running, so Spotify opens as it is.' 'Yellow'
         }
       }
+      if ($wanted.Count -and -not $busy) {
+        try { Save-OpenCheck $state $online @(Get-WantedUpdates (Read-State) $online | Where-Object { $_ -in $wanted }) } catch { Write-Log "Could not see what is still to update: $($_.Exception.Message)" }
+      }
       Start-Spotify
-      Start-Background $state
+      Start-Background $state -Now:($online -and -not $online.Complete)
       exit 0
     }
     default {

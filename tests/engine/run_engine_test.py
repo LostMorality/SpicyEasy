@@ -11,7 +11,7 @@ temp = os.path.join(work, "Temp")
 atexit.register(shutil.rmtree, work, ignore_errors=True)
 for d in (local, roaming, temp):
     os.makedirs(d)
-env = dict(os.environ, LOCALAPPDATA=local, APPDATA=roaming, TEMP=temp, TMP=temp, SPX_NO_BACKGROUND="1", SPX_NO_WINDOW="1")
+env = dict(os.environ, LOCALAPPDATA=local, APPDATA=roaming, TEMP=temp, TMP=temp, SPX_NO_BACKGROUND="1", SPX_NO_WINDOW="1", SPX_NO_OPEN_CHECK="1")
 env.setdefault("SSL_CERT_FILE", os.path.expanduser("~/.ccr/ca-bundle.crt"))
 
 windows = os.name == "nt"
@@ -46,6 +46,7 @@ def test_engine():
     t = open(os.path.join(root, "installer", "src", "engine.ps1"), encoding="utf-8-sig").read().replace("\r\n", "\n")
     for pattern, new, count in (
         (r"(?m)^function Test-SpotifyRunning \{.*\}$", "function Test-SpotifyRunning { $env:SPX_TEST_RUNNING -eq '1' }", 1),
+        (r"(?ms)^function Test-SpotifyIdle \{$.*?^\}$(?=\n\nfunction )", "function Test-SpotifyIdle { $env:SPX_TEST_IDLE -eq '1' }", 1),
         (r"(?ms)^function Stop-Spotify \{$.*?^\}$", "function Stop-Spotify { }", 1),
         (r"(?ms)^function Start-Spotify\(\[switch\]\$Minimized\) \{$.*?^\}$", "function Start-Spotify([switch]$Minimized) { if (-not $NoStart) { [IO.File]::AppendAllText((Join-Path $env:LOCALAPPDATA 'started.log'), 'x') } }", 1),
         (r"\(Join-Path \$PSHOME 'powershell\.exe'\)", "'" + fake_ps.replace("'", "''") + "'", 3),
@@ -520,6 +521,85 @@ check("Marketplace v1.0.15" in text(market, "extension.js") and len(patch_keys()
 run("launch", "-NoStart")
 check(state()["spotifyVersion"] != "0.0.0" and not patch_keys(), "Spotify and Marketplace updated but SpotX can't download: SpotX is back at the next open")
 check(not [n for n in os.listdir(temp) if n.startswith("spx-spotx-")], "SpotX update: no temporary folders left")
+run("standard", "-NoStart")
+
+# Every opening looks for updates first.
+del env["SPX_NO_OPEN_CHECK"]
+run("max", "-NoStart")
+release("spicetify/marketplace", "1.0.16", [market_zip("1.0.16")])
+spotx_release(20)
+opened, before = starts(), spotx_runs()
+out = run("launch")
+check("Marketplace v1.0.16" in text(market, "extension.js") and spotx_runs() == before + 1 and state()["spotxId"] == state()["latestSpotx"], "opening: new Marketplace and SpotX are found and put in before Spotify opens")
+check("Found an update" in out and starts() == opened + 1, "opening: says why it takes longer, and Spotify opens once")
+write_state(lastCheck="")
+out = run("launch")
+check("Found an update" not in out and spotx_runs() == before + 1 and starts() == opened + 2, "opening: nothing new, Spotify opens straight away")
+check(state()["lastCheck"] != "", "opening: the time of the check is saved")
+spotx_release(21)
+env["SPX_TEST_RUNNING"] = "1"
+run("launch")
+check(spotx_runs() == before + 1 and starts() == opened + 3, "opening while Spotify is in use: it is left alone")
+env["SPX_TEST_IDLE"] = "1"
+run("launch")
+check(spotx_runs() == before + 2 and starts() == opened + 4, "opening while Spotify only sits in the tray: updated first")
+del env["SPX_TEST_RUNNING"]; del env["SPX_TEST_IDLE"]
+spotx_release(22)
+write_state(autoUpdate=False)
+run("launch", "-NoStart")
+check(spotx_runs() == before + 2, "opening with automatic updates off: no check")
+write_state(autoUpdate=True)
+run("launch", "-Autostart", "-NoStart")
+check(spotx_runs() == before + 2, "starting with Windows: no waiting for a check")
+env["SPX_TEST_SPOTX_FAIL"] = "1"
+run("launch", "-NoStart")
+check(state()["heldUpdates"].startswith("spotx:") and len(patch_keys()) == 12, "opening with a broken SpotX: Adfree stays on and the update is set aside")
+del env["SPX_TEST_SPOTX_FAIL"]
+before = spotx_runs()
+run("launch", "-NoStart")
+check(spotx_runs() == before, "opening with a broken SpotX: not tried again straight away")
+run("check", "-Force")
+run("launch", "-NoStart")
+check(state()["latestSpotx"] != "" and spotx_runs() == before, "opening with a broken SpotX: a background check doesn't bring it back early")
+write_state(heldUpdates=re.sub(r"@\d+", "@1000", state()["heldUpdates"]))
+run("launch", "-NoStart")
+check(spotx_runs() == before + 1 and state()["heldUpdates"] == "" and not patch_keys(), "opening with a broken SpotX: tried again after a few hours")
+release("spicetify/marketplace", "1.0.17", [market_zip("1.0.17")], bad_digest=True)
+run("launch", "-NoStart")
+check(state()["heldUpdates"].startswith("marketplace:1.0.17@") and "Marketplace v1.0.16" in text(market, "extension.js"), "opening with a bad download: old version kept, update set aside")
+held = state()["heldUpdates"]
+api = env["SPX_RELEASE_API"]
+env["SPX_RELEASE_API"] = "http://127.0.0.1:9"
+run("launch", "-NoStart")
+env["SPX_RELEASE_API"] = api
+check(state()["heldUpdates"] == held, "opening offline after a bad download: still set aside")
+before = spotx_runs()
+spotx_release(23)
+out = run("launch", "-NoStart")
+check(spotx_runs() == before + 1 and "Downloading Marketplace" not in out and state()["heldUpdates"] == held, "opening after a bad download: another update goes in without trying the bad one again")
+release("spicetify/marketplace", "1.0.18", [market_zip("1.0.18")])
+run("launch", "-NoStart")
+check("Marketplace v1.0.18" in text(market, "extension.js"), "opening after that: a newer version still goes in at once")
+newer = make_bat(400, "\nvoid 400;\n")
+manifest(400, newer)
+run("launch", "-NoStart")
+check(state()["installerBuild"] == 400 and text(roaming, "spicetify", "Extensions", "adfree.js").rstrip().endswith("void 400;"), "opening: a new Adfree and installer go in at once")
+release("spicetify/marketplace", "1.0.19", [market_zip("1.0.19")])
+upd = env["SPX_UPDATE_URL"]
+env["SPX_UPDATE_URL"] = "http://127.0.0.1:9/update.json"
+write_state(lastCheck="")
+out = run("launch", "-NoStart")
+check("Marketplace v1.0.19" in text(market, "extension.js") and "check failed" not in out and state()["lastCheck"] == "", "opening when one site doesn't answer: the update goes in without asking that site again")
+env["SPX_UPDATE_URL"] = upd
+api, spotx_url, upd = env["SPX_RELEASE_API"], env["SPX_TEST_SPOTX"], env["SPX_UPDATE_URL"]
+env["SPX_RELEASE_API"] = env["SPX_TEST_SPOTX"] = "http://127.0.0.1:9"
+env["SPX_UPDATE_URL"] = "http://127.0.0.1:9/update.json"
+write_state(lastCheck="")
+opened = starts()
+run("launch")
+check(starts() == opened + 1 and state()["lastCheck"] == "", "opening offline: Spotify still opens")
+env["SPX_RELEASE_API"], env["SPX_TEST_SPOTX"], env["SPX_UPDATE_URL"] = api, spotx_url, upd
+env["SPX_NO_OPEN_CHECK"] = "1"
 run("standard", "-NoStart")
 
 for args, field, want in ((["autoupdate", "-Value", "off"], "autoUpdate", False), (["prepare"], "autoUpdate", False)):
