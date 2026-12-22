@@ -701,6 +701,26 @@ for args, field, want in ((["autoupdate", "-Value", "off"], "autoUpdate", False)
     hold.stdin.write("\n"); hold.stdin.close(); hold.wait(); eng.wait(60)
     check(waiting and state()["latestSpicetify"] == "7.7.7" and state()[field] is want, f"{args[0]}: keeps what another run saved while it waited")
 
+# Spotify's launch options come from Spicetify's settings file. An empty line there must not pull in the next one.
+engine_src = open(os.path.join(root, "installer", "src", "engine.ps1"), encoding="utf-8-sig").read().replace("\r\n", "\n")
+probe = os.path.join(work, "flags-test.ps1")
+open(probe, "w", encoding="utf-8").write("param($SpxIni)\n$ErrorActionPreference = 'Stop'\n" + re.search(r"(?ms)^function Get-LaunchFlags \{$.*?^\}$", engine_src).group(0) + "\n'[' + (@(Get-LaunchFlags) -join '][') + ']'\n")
+flags_ini = os.path.join(work, "flags.ini")
+for label, body, want in (
+    ("empty", "spotify_launch_flags   = \ncheck_spicetify_update = 0\n", "[]"),
+    ("empty, Windows line ends", "spotify_launch_flags   = \r\ncheck_spicetify_update = 0\r\n", "[]"),
+    ("empty, then a blank line", "spotify_launch_flags =\n\n[Preprocesses]\n", "[]"),
+    ("empty, end of the file", "spotify_launch_flags =", "[]"),
+    ("not there", "check_spicetify_update = 0\n", "[]"),
+    ("one", "spotify_launch_flags = --minimized \r\ncheck_spicetify_update = 0\r\n", "[--minimized]"),
+    ("two", "spotify_launch_flags = --a=1 | --b\ncheck_spicetify_update = 0\n", "[--a=1][--b]"),
+):
+    open(flags_ini, "w", encoding="utf-8", newline="").write("[Setting]\n" + body)
+    r = subprocess.run([pwsh, *ps_args, "-File", probe, "-SpxIni", flags_ini], env=env, capture_output=True, text=True)
+    if r.stdout.strip() != want:
+        print(repr(r.stdout), r.stderr)
+    check(r.stdout.strip() == want, f"launch options, {label}: {want}")
+
 # The Ad-free shortcuts carry the app ID that Spotify's window gets, so both share one taskbar icon.
 if os.name == "nt":
     folder = os.path.join(work, "links")

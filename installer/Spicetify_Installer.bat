@@ -23,8 +23,8 @@ goto begin
 :begin
 setlocal EnableExtensions DisableDelayedExpansion
 title Spicetify Installer
-set "SPX_VERSION=2.1.4"
-set SPX_BUILD=214
+set "SPX_VERSION=2.1.5"
+set SPX_BUILD=215
 set "SPX_UPDATE_URL=https://github.com/LostMorality/SpicyEasy/releases/latest/download/update.json"
 set "SPX_SELF=%~f0"
 set "SPX_DIR=%LOCALAPPDATA%\spicetify"
@@ -2194,7 +2194,7 @@ function Test-MustRepair($state) {
 
 function Get-LaunchFlags {
   if (-not (Test-Path -LiteralPath $SpxIni)) { return @() }
-  $m = [regex]::Match([IO.File]::ReadAllText($SpxIni), '(?m)^\s*spotify_launch_flags\s*=\s*(.*?)\s*$')
+  $m = [regex]::Match([IO.File]::ReadAllText($SpxIni), '(?m)^\s*spotify_launch_flags[ \t]*=[ \t]*(.*?)[ \t\r]*$')
   if (-not $m.Success) { return @() }
   @($m.Groups[1].Value -split '\|' | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() })
 }

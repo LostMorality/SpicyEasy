@@ -23,8 +23,8 @@ goto begin
 :begin
 setlocal EnableExtensions DisableDelayedExpansion
 title Spicetify Installer
-set "SPX_VERSION=2.1.4"
-set SPX_BUILD=214
+set "SPX_VERSION=2.1.5"
+set SPX_BUILD=215
 set "SPX_UPDATE_URL="
 set "SPX_SELF=%~f0"
 set "SPX_DIR=%LOCALAPPDATA%\spicetify"

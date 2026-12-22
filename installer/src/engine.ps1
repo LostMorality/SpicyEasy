@@ -666,7 +666,7 @@ function Test-MustRepair($state) {
 
 function Get-LaunchFlags {
   if (-not (Test-Path -LiteralPath $SpxIni)) { return @() }
-  $m = [regex]::Match([IO.File]::ReadAllText($SpxIni), '(?m)^\s*spotify_launch_flags\s*=\s*(.*?)\s*$')
+  $m = [regex]::Match([IO.File]::ReadAllText($SpxIni), '(?m)^\s*spotify_launch_flags[ \t]*=[ \t]*(.*?)[ \t\r]*$')
   if (-not $m.Success) { return @() }
   @($m.Groups[1].Value -split '\|' | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() })
 }
